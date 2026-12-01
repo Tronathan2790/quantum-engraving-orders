@@ -65,8 +65,19 @@ const ORDER_BACKFILL = [
   "UPDATE orders SET payment_reference = order_number WHERE payment_reference IS NULL",
   "UPDATE orders SET amount_due_cents = price_cents WHERE amount_due_cents IS NULL AND design_specs IS NULL",
   "UPDATE orders SET payid_status = 'paid' WHERE payment_status = 'paid_upfront' AND payid_status = 'unpaid' AND paid_at IS NULL",
-  "UPDATE orders SET paid_at = updated_at WHERE payid_status = 'paid' AND paid_at IS NULL",
 ];
+
+/** SQLite stores every timestamp as TEXT, so this copy is same-type. */
+const SQLITE_PAID_AT_BACKFILL =
+  "UPDATE orders SET paid_at = updated_at WHERE payid_status = 'paid' AND paid_at IS NULL";
+
+/**
+ * Postgres `paid_at` is TIMESTAMPTZ (already added in production). `updated_at`
+ * is TEXT, and assigning it without a cast raises 42804. Empty text becomes
+ * NULL instead of an invalid timestamp.
+ */
+export const POSTGRES_PAID_AT_BACKFILL =
+  "UPDATE orders SET paid_at = NULLIF(updated_at, '')::timestamptz WHERE payid_status = 'paid' AND paid_at IS NULL";
 
 const SQLITE_DESIGN_LINKS = `
 CREATE TABLE IF NOT EXISTS design_links (
@@ -172,6 +183,7 @@ function migrateSqlite(db: DatabaseSync) {
   ensureSqliteColumn(db, "orders", "engraving_details", "TEXT");
   db.exec(SQLITE_DESIGN_LINKS);
   for (const statement of ORDER_BACKFILL) db.exec(statement);
+  db.exec(SQLITE_PAID_AT_BACKFILL);
 }
 
 async function openSqlite(filename: string): Promise<SqlHandle> {
@@ -247,6 +259,7 @@ async function migratePostgres(pool: Pool) {
   for (const statement of alters) await pool.query(statement);
   await pool.query(POSTGRES_DESIGN_LINKS);
   for (const statement of ORDER_BACKFILL) await pool.query(statement);
+  await pool.query(POSTGRES_PAID_AT_BACKFILL);
 }
 
 async function openPostgres(url: string): Promise<SqlHandle> {

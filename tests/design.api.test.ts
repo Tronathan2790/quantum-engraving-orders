@@ -9,7 +9,7 @@ import { POST as markPayment } from "@/app/api/orders/[id]/payment/route";
 import { PATCH } from "@/app/api/orders/[id]/route";
 import { GET, POST } from "@/app/api/orders/route";
 import { BLANKS } from "@/lib/catalog";
-import { getDb, resetDbForTests } from "@/lib/db";
+import { getDb, POSTGRES_PAID_AT_BACKFILL, resetDbForTests } from "@/lib/db";
 import { initialLayers, placementStatus } from "@/lib/design-geometry";
 import type { Order } from "@/lib/types";
 import { webhookSignatureHeader } from "@/lib/webhook";
@@ -49,6 +49,14 @@ function bearer(init: RequestInit = {}): RequestInit {
     },
   };
 }
+
+describe("postgres paid_at backfill", () => {
+  it("casts the text updated_at column to timestamptz", () => {
+    expect(POSTGRES_PAID_AT_BACKFILL).toBe(
+      "UPDATE orders SET paid_at = NULLIF(updated_at, '')::timestamptz WHERE payid_status = 'paid' AND paid_at IS NULL",
+    );
+  });
+});
 
 describe("launch blank placement", () => {
   it("starts every blank inside its safe area", () => {
