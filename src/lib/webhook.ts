@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 import type { Order, WebhookStatus } from "@/lib/types";
 
 export type WebhookDelivery = {
@@ -31,6 +33,16 @@ export function completionPayload(order: Order) {
   };
 }
 
+/** Stripe-style signature of the exact raw body: `t=<unix>,v1=<hex hmac>`. */
+export function webhookSignatureHeader(
+  rawBody: string,
+  secret: string,
+  timestampSeconds = Math.floor(Date.now() / 1000),
+): string {
+  const v1 = createHmac("sha256", secret).update(`${timestampSeconds}.${rawBody}`).digest("hex");
+  return `t=${timestampSeconds},v1=${v1}`;
+}
+
 export async function deliverCompletionWebhook(order: Order): Promise<WebhookDelivery> {
   const url = process.env.ORDER_COMPLETED_WEBHOOK_URL?.trim();
   if (!url) {
@@ -38,18 +50,22 @@ export async function deliverCompletionWebhook(order: Order): Promise<WebhookDel
   }
 
   const secret = process.env.ORDER_COMPLETED_WEBHOOK_SECRET?.trim();
+  const rawBody = JSON.stringify(completionPayload(order));
   const headers = new Headers({
     "content-type": "application/json",
     accept: "application/json",
     "user-agent": "QuantumEngraving/1.0",
   });
-  if (secret) headers.set("X-Webhook-Secret", secret);
+  if (secret) {
+    headers.set("X-Webhook-Signature", webhookSignatureHeader(rawBody, secret));
+    headers.set("X-Webhook-Secret", secret);
+  }
 
   try {
     const response = await fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify(completionPayload(order)),
+      body: rawBody,
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) {

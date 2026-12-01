@@ -27,7 +27,7 @@ Local orders are stored in `data/orders.db` (SQLite, via Node's built-in `node:s
 | `ORDERS_API_KEY` | Bearer token for `/api/orders`. If unset, API-key requests return 503. The dashboard session still works. |
 | `SESSION_SECRET` | HMAC key for the session cookie. If unset, a development key is used and the bench shows a warning. |
 | `ORDER_COMPLETED_WEBHOOK_URL` | Where to `POST` when an order becomes `completed`. If unset, the order still completes and `webhookStatus` is `not_configured`. |
-| `ORDER_COMPLETED_WEBHOOK_SECRET` | Sent as `X-Webhook-Secret` when set. |
+| `ORDER_COMPLETED_WEBHOOK_SECRET` | Signs the raw JSON body. Sent as `X-Webhook-Signature: t=<unix>,v1=<hmac-sha256>` and also as `X-Webhook-Secret`. |
 | `DATABASE_URL` | `postgres://` or `postgresql://` for Postgres/Neon. `file:./data/orders.db` forces SQLite. Omit it locally. |
 | `SQLITE_PATH` | Optional SQLite file. Wins over `DATABASE_URL`. `:memory:` is used by the tests. |
 
@@ -125,6 +125,13 @@ Sends the completion webhook again for an order that is already completed.
 }
 ```
 
-Header when the secret is set: `X-Webhook-Secret: <ORDER_COMPLETED_WEBHOOK_SECRET>`.
+When `ORDER_COMPLETED_WEBHOOK_SECRET` is set, the exact raw body is signed Stripe-style. `t` is the unix timestamp in seconds, and `v1` is hex HMAC-SHA256 of `${t}.${rawBody}` using that secret:
+
+```
+X-Webhook-Signature: t=1733011200,v1=<hex>
+X-Webhook-Secret: <ORDER_COMPLETED_WEBHOOK_SECRET>
+```
+
+`X-Webhook-Signature` is the header to verify. `X-Webhook-Secret` is still sent for older bot checks.
 
 The order stores `webhookStatus` (`sent`, `failed`, or `not_configured`) and `webhookError`.

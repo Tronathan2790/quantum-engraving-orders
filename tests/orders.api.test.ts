@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { POST as login } from "@/app/api/auth/login/route";
@@ -8,6 +9,7 @@ import { createSessionToken, verifySessionToken } from "@/lib/auth";
 import { DEV_DASHBOARD_PASSWORD } from "@/lib/config";
 import { resetDbForTests } from "@/lib/db";
 import type { Order } from "@/lib/types";
+import { webhookSignatureHeader } from "@/lib/webhook";
 
 const WEBHOOK_KEYS = [
   "id",
@@ -246,7 +248,17 @@ describe("orders API", () => {
     expect(init?.method).toBe("POST");
     const headers = new Headers(init?.headers);
     expect(headers.get("x-webhook-secret")).toBe("topsecret");
-    const payload = JSON.parse(String(init?.body)) as {
+    const rawBody = String(init?.body);
+    const signature = headers.get("x-webhook-signature") ?? "";
+    const signed = /^t=(\d+),v1=([a-f0-9]{64})$/.exec(signature);
+    expect(signed).not.toBeNull();
+    const timestamp = signed?.[1] ?? "";
+    const v1 = signed?.[2] ?? "";
+    const expected = createHmac("sha256", "topsecret").update(`${timestamp}.${rawBody}`).digest("hex");
+    expect(v1).toBe(expected);
+    expect(signature).toBe(webhookSignatureHeader(rawBody, "topsecret", Number(timestamp)));
+    expect(Math.abs(Number(timestamp) - Math.floor(Date.now() / 1000))).toBeLessThan(10);
+    const payload = JSON.parse(rawBody) as {
       event: string;
       order: Record<string, unknown>;
     };
@@ -343,5 +355,14 @@ describe("orders API", () => {
     expect(order.webhookError).toMatch(/HTTP 502/);
     const headers = new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers);
     expect(headers.get("x-webhook-secret")).toBeNull();
+    expect(headers.get("x-webhook-signature")).toBeNull();
+  });
+
+  it("builds a Stripe-style HMAC over the exact raw body", () => {
+    const rawBody = '{"event":"order.completed","order":{"orderNumber":"QE-1001"}}';
+    const header = webhookSignatureHeader(rawBody, "topsecret", 1_700_000_000);
+    const v1 = createHmac("sha256", "topsecret").update(`1700000000.${rawBody}`).digest("hex");
+    expect(header).toBe(`t=1700000000,v1=${v1}`);
+    expect(header).toMatch(/^t=1700000000,v1=[a-f0-9]{64}$/);
   });
 });
