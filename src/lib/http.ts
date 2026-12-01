@@ -1,4 +1,9 @@
 import { authorizeRequest } from "@/lib/auth";
+import {
+  DesignLinkExpiredError,
+  DesignLinkInputError,
+  DesignLinkNotFoundError,
+} from "@/lib/design-links";
 import { OrderConflictError, OrderNotFoundError } from "@/lib/orders";
 
 export function json(data: unknown, status = 200): Response {
@@ -25,7 +30,11 @@ export async function readJson(
 }
 
 export function errorResponse(error: unknown): Response {
-  if (error instanceof OrderNotFoundError) return json({ error: "Order not found" }, 404);
+  if (error instanceof OrderNotFoundError || error instanceof DesignLinkNotFoundError) {
+    return json({ error: error.message }, 404);
+  }
+  if (error instanceof DesignLinkExpiredError) return json({ error: error.message }, 410);
+  if (error instanceof DesignLinkInputError) return json({ error: error.message }, 400);
   if (error instanceof OrderConflictError) return json({ error: error.message }, 409);
   console.error(error);
   return json({ error: "Something went wrong" }, 500);

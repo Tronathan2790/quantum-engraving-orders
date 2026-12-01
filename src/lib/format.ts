@@ -1,8 +1,13 @@
-import type { Order, OrderStatus, PaymentStatus, WebhookStatus } from "@/lib/types";
+import type { Order, OrderStatus, PayIdStatus, PaymentStatus, WebhookStatus } from "@/lib/types";
 
 export const PAYMENT_LABEL: Record<PaymentStatus, string> = {
   paid_upfront: "Paid Upfront",
   pending_payment: "Pending Payment",
+};
+
+export const PAYID_LABEL: Record<PayIdStatus, string> = {
+  unpaid: "Unpaid",
+  paid: "Paid",
 };
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
@@ -62,13 +67,21 @@ export function webhookLabel(status: WebhookStatus | null): string {
 export type BenchSummary = {
   pending: number;
   completedToday: number;
+  awaitingPayment: number;
   revenueAud: number;
 };
+
+export function orderTotalLabel(order: Order): string {
+  if (order.amountDueCents == null && order.designSpecs) return "Quote";
+  if (order.amountDueCents != null) return formatAud(order.amountDueCents / 100);
+  return formatAud(order.priceAud);
+}
 
 export function summarizeOrders(orders: Order[], now: Date): BenchSummary {
   const today = sydneyDayKey(now.toISOString());
   let pending = 0;
   let completedToday = 0;
+  let awaitingPayment = 0;
   let revenueCents = 0;
 
   for (const order of orders) {
@@ -76,6 +89,7 @@ export function summarizeOrders(orders: Order[], now: Date): BenchSummary {
     if (order.status === "completed" && order.completedAt && sydneyDayKey(order.completedAt) === today) {
       completedToday += 1;
     }
+    if (order.payIdStatus !== "paid") awaitingPayment += 1;
     if (order.paymentStatus === "paid_upfront") {
       revenueCents += Math.round(order.priceAud * 100);
     }
@@ -84,6 +98,7 @@ export function summarizeOrders(orders: Order[], now: Date): BenchSummary {
   return {
     pending,
     completedToday,
+    awaitingPayment,
     revenueAud: revenueCents / 100,
   };
 }

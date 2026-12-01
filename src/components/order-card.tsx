@@ -5,18 +5,26 @@ import { Loader2Icon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_PICKUP_NOTE } from "@/lib/config";
+import { describeBox } from "@/lib/design-geometry";
 import {
-  formatAud,
   formatSydney,
-  PAYMENT_LABEL,
+  orderTotalLabel,
+  PAYID_LABEL,
   shortId,
   STATUS_LABEL,
   webhookLabel,
 } from "@/lib/format";
-import type { Order } from "@/lib/types";
+import type { Order, PayIdStatus } from "@/lib/types";
 
 export function OrderCard({
   order,
@@ -36,6 +44,9 @@ export function OrderCard({
   const [pickupNote, setPickupNote] = useState(order.pickupNote ?? DEFAULT_PICKUP_NOTE);
   const [saving, setSaving] = useState<"complete" | "retry" | "progress" | "paid" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const reference = order.paymentReference || order.orderNumber;
   const active = order.status !== "completed";
   const messenger = order.customerPsid || order.messengerThreadId;
 
@@ -68,6 +79,41 @@ export function OrderCard({
     if (updated) onChange(updated, "completed");
   }
 
+  async function copyReference() {
+    try {
+      await navigator.clipboard.writeText(reference);
+    } catch {
+      const input = document.createElement("textarea");
+      input.value = reference;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      input.remove();
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+
+  async function markPay(next: PayIdStatus) {
+    setSaving("paid");
+    setError(null);
+    onBusy(true);
+    try {
+      const response = await fetch(`/api/orders/${order.id}/payment`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ paymentStatus: next }),
+      });
+      const updated = await readOrder(response, onUnauthorized);
+      if (updated) onChange(updated, "updated");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Payment update failed");
+    } finally {
+      onBusy(false);
+      setSaving(null);
+    }
+  }
+
   async function retry() {
     setSaving("retry");
     setError(null);
@@ -98,25 +144,43 @@ export function OrderCard({
       <div className="space-y-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3 pl-2">
           <div className="min-w-0">
-            <p className="font-mono text-xs tracking-[0.18em] text-brass">{order.orderNumber}</p>
+            <div className="flex items-center gap-2">
+              <p className="font-mono text-xs tracking-[0.18em] text-brass">{reference}</p>
+              <button
+                type="button"
+                onClick={() => void copyReference()}
+                className="rounded-md border border-border px-1.5 py-0.5 text-[10px] tracking-wide text-brass uppercase"
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
             <h2 id={`order-${order.id}-title`} className="mt-1 text-xl font-semibold tracking-tight">
               {order.customerName}
             </h2>
           </div>
-          <div className="flex flex-wrap justify-end gap-1.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
             <Badge variant="outline" className="h-6 border-border">
               {STATUS_LABEL[order.status]}
             </Badge>
             <Badge
               variant="outline"
               className={
-                order.paymentStatus === "paid_upfront"
+                order.payIdStatus === "paid"
                   ? "h-6 border-good/40 bg-good/15 text-good"
                   : "h-6 border-primary/40 bg-primary/15 text-primary"
               }
             >
-              {PAYMENT_LABEL[order.paymentStatus]}
+              {PAYID_LABEL[order.payIdStatus]}
             </Badge>
+            <Button
+              type="button"
+              variant={order.payIdStatus === "paid" ? "ghost" : "outline"}
+              className={order.payIdStatus === "paid" ? "h-7 px-2 text-xs text-muted-foreground" : "h-7 px-2 text-xs"}
+              disabled={saving !== null}
+              onClick={() => void markPay(order.payIdStatus === "paid" ? "unpaid" : "paid")}
+            >
+              {saving === "paid" ? "Saving..." : order.payIdStatus === "paid" ? "Mark Unpaid" : "Mark Paid"}
+            </Button>
           </div>
         </div>
 
@@ -130,9 +194,45 @@ export function OrderCard({
             <span className="text-muted-foreground">Qty </span>
             <span className="font-semibold tabular-nums">{order.quantity}</span>
             <span className="mx-2 text-border">|</span>
-            <span className="font-semibold tabular-nums">{formatAud(order.priceAud)}</span>
+            <span className="font-semibold tabular-nums">{orderTotalLabel(order)}</span>
           </p>
         </div>
+
+        {order.designPreviewPng || order.designSpecs ? (
+          <div className="flex gap-3 pl-2">
+            {order.designPreviewPng ? (
+              <button type="button" onClick={() => setPreviewOpen(true)} className="shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={order.designPreviewPng}
+                  alt={`Engraving preview for ${order.orderNumber}`}
+                  className="h-24 w-24 rounded-lg border border-border bg-black/30 object-contain"
+                />
+              </button>
+            ) : null}
+            {order.designSpecs ? (
+              <div className="min-w-0 text-sm leading-6">
+                <p>
+                  <span className="text-muted-foreground">Font: </span>
+                  {order.designSpecs.font.label}
+                </p>
+                <p>
+                  <span className="text-muted-foreground">Motif: </span>
+                  {order.designSpecs.motif?.label ?? "None"}
+                </p>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {describeBox("Text", order.designSpecs.layout.text)}
+                </p>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {describeBox("Motif", order.designSpecs.layout.motif)}
+                </p>
+                <p className={order.designSpecs.safeAreaStatus === "outside" ? "text-primary" : "text-muted-foreground"}>
+                  Safe area: {order.designSpecs.safeAreaStatus}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="rounded-xl border border-brass/25 bg-[oklch(0.27_0.03_65)] px-4 py-3">
           <p className="text-[10px] font-medium tracking-[0.22em] text-brass uppercase">Engraving</p>
@@ -164,6 +264,7 @@ export function OrderCard({
           )}
           <span>Created {formatSydney(order.createdAt)}</span>
           {order.completedAt ? <span>Completed {formatSydney(order.completedAt)}</span> : null}
+          {order.paidAt ? <span>Paid {formatSydney(order.paidAt)}</span> : null}
         </div>
 
         {active ? (
@@ -191,20 +292,6 @@ export function OrderCard({
                   }}
                 >
                   {saving === "progress" ? "Starting…" : "Start engraving"}
-                </Button>
-              ) : null}
-              {order.paymentStatus === "pending_payment" ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-10"
-                  disabled={saving !== null}
-                  onClick={async () => {
-                    const updated = await patch({ paymentStatus: "paid_upfront" }, "paid");
-                    if (updated) onChange(updated, "updated");
-                  }}
-                >
-                  {saving === "paid" ? "Saving…" : "Mark paid"}
                 </Button>
               ) : null}
             </div>
@@ -266,6 +353,25 @@ export function OrderCard({
           </p>
         ) : null}
       </div>
+      {order.designPreviewPng ? (
+        <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="font-display text-2xl">{reference}</DialogTitle>
+              <DialogDescription>Engraving preview from the customer designer.</DialogDescription>
+            </DialogHeader>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={order.designPreviewPng} alt={`Engraving preview for ${order.orderNumber}`} className="w-full rounded-lg" />
+            <a
+              href={order.designPreviewPng}
+              download={`${order.orderNumber}-preview.png`}
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-border px-3 text-sm"
+            >
+              Download PNG
+            </a>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </article>
   );
 }

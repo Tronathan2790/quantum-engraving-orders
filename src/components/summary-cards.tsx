@@ -3,12 +3,13 @@ import { formatAud, type BenchSummary } from "@/lib/format";
 const items = [
   { key: "pending", label: "Pending Orders" },
   { key: "completedToday", label: "Completed Today" },
+  { key: "awaitingPayment", label: "Awaiting Payment" },
   { key: "revenueAud", label: "Total Revenue (AUD)" },
 ] as const;
 
 export function SummaryCards({ summary }: { summary: BenchSummary }) {
   return (
-    <section aria-label="Bench summary" className="grid grid-cols-3 gap-2 sm:gap-3">
+    <section aria-label="Bench summary" className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
       {items.map((item) => {
         const value =
           item.key === "revenueAud" ? formatAud(summary.revenueAud) : String(summary[item.key]);

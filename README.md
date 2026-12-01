@@ -40,6 +40,10 @@ Local orders are stored in `data/orders.db` (SQLite, via Node's built-in `node:s
 - Each active job has a pickup message (default “Ready for Mildura pickup today”) and **Mark Completed**.
 - Completed jobs show **Customer notified** or **Webhook failed**, with **Retry Notification** after a failure.
 - **+ New Order** adds a walk-in.
+- **New Designer Link** creates a one-time customer link (`/design/<token>`) Jason can copy into Messenger.
+- Each card shows PayID status (**Unpaid** / **Paid**), the order reference with copy, the AUD total, and **Mark Paid** / **Mark Unpaid**.
+- **Unpaid** filters the bench. **Awaiting Payment** counts jobs that are not marked paid.
+- Designer jobs show the engraving preview, font, motif, and millimetre placement.
 
 ## Orders API
 
@@ -135,3 +139,30 @@ X-Webhook-Secret: <ORDER_COMPLETED_WEBHOOK_SECRET>
 `X-Webhook-Signature` is the header to verify. `X-Webhook-Secret` is still sent for older bot checks.
 
 The order stores `webhookStatus` (`sent`, `failed`, or `not_configured`) and `webhookError`.
+
+## Customer designer
+
+`POST /api/design-links` uses the same Bearer key or dashboard session.
+
+```bash
+curl -X POST http://127.0.0.1:43123/api/design-links \
+  -H "Authorization: Bearer $ORDERS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "customerName": "Amelia Brooks",
+    "customerPsid": "1234567890",
+    "messengerThreadId": "t_123",
+    "preselectedItemId": "QE-WG-1",
+    "expiresInHours": 72
+  }'
+```
+
+The response is `{ token, url, expiresAt }`. `url` is `{NEXT_PUBLIC_APP_URL or request origin}/design/{token}`. Links expire after 72 hours unless `expiresInHours` is set.
+
+`/design/[token]` is public. `/` and `/api/orders/*` stay behind the workshop login or the API key. A used link shows the PayID confirmation instead of creating another order. PayID is `0466716023` (Quantum Engraving). The customer must pay before work begins.
+
+`POST /api/design/[token]/submit` creates the bench order and, when `ORDER_COMPLETED_WEBHOOK_URL` is set, posts `order.created_from_designer` with the same `X-Webhook-Signature` scheme. A failed webhook is logged and does not undo the order.
+
+## PayID on the bench
+
+`POST /api/orders/:id/payment` with `{ "paymentStatus": "paid" }` or `"unpaid"` sets `paid_at` and keeps the intake `paymentStatus` (`paid_upfront` / `pending_payment`) in step. `PATCH /api/orders/:id` accepts `payIdStatus` for the same change.

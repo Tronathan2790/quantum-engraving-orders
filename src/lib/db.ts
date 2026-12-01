@@ -55,6 +55,46 @@ CREATE INDEX IF NOT EXISTS orders_status_created_idx
 ON orders (status, created_at DESC)`;
 
 let opening: Promise<SqlHandle> | null = null;
+let dialect: "sqlite" | "postgres" = "sqlite";
+
+export function databaseDialect(): "sqlite" | "postgres" {
+  return dialect;
+}
+
+const ORDER_BACKFILL = [
+  "UPDATE orders SET payment_reference = order_number WHERE payment_reference IS NULL",
+  "UPDATE orders SET amount_due_cents = price_cents WHERE amount_due_cents IS NULL AND design_specs IS NULL",
+  "UPDATE orders SET payid_status = 'paid' WHERE payment_status = 'paid_upfront' AND payid_status = 'unpaid' AND paid_at IS NULL",
+  "UPDATE orders SET paid_at = updated_at WHERE payid_status = 'paid' AND paid_at IS NULL",
+];
+
+const SQLITE_DESIGN_LINKS = `
+CREATE TABLE IF NOT EXISTS design_links (
+  token TEXT PRIMARY KEY,
+  customer_name TEXT NOT NULL,
+  customer_psid TEXT,
+  messenger_thread_id TEXT,
+  preselected_item_id TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  order_id TEXT,
+  created_at TEXT NOT NULL,
+  used_at TEXT,
+  expires_at TEXT
+)`;
+
+const POSTGRES_DESIGN_LINKS = `
+CREATE TABLE IF NOT EXISTS design_links (
+  token TEXT PRIMARY KEY,
+  customer_name TEXT NOT NULL,
+  customer_psid TEXT,
+  messenger_thread_id TEXT,
+  preselected_item_id TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  order_id TEXT REFERENCES orders (id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  used_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ
+)`;
 
 export function getDb(): Promise<Sql> {
   if (!opening) {
@@ -107,8 +147,31 @@ function sqliteFilePath(url: string): string {
 
 async function openDatabase(): Promise<SqlHandle> {
   const target = resolveTarget();
+  dialect = target.kind === "postgres" ? "postgres" : "sqlite";
   if (target.kind === "postgres") return openPostgres(target.url);
   return openSqlite(target.filename);
+}
+
+function sqliteColumnNames(db: DatabaseSync, table: string): Set<string> {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return new Set(rows.map((row) => String(row.name)));
+}
+
+function ensureSqliteColumn(db: DatabaseSync, table: string, name: string, definition: string) {
+  if (sqliteColumnNames(db, table).has(name)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+}
+
+function migrateSqlite(db: DatabaseSync) {
+  ensureSqliteColumn(db, "orders", "payment_reference", "TEXT");
+  ensureSqliteColumn(db, "orders", "payid_status", "TEXT NOT NULL DEFAULT 'unpaid'");
+  ensureSqliteColumn(db, "orders", "amount_due_cents", "INTEGER");
+  ensureSqliteColumn(db, "orders", "paid_at", "TEXT");
+  ensureSqliteColumn(db, "orders", "design_specs", "TEXT");
+  ensureSqliteColumn(db, "orders", "design_preview_png", "TEXT");
+  ensureSqliteColumn(db, "orders", "engraving_details", "TEXT");
+  db.exec(SQLITE_DESIGN_LINKS);
+  for (const statement of ORDER_BACKFILL) db.exec(statement);
 }
 
 async function openSqlite(filename: string): Promise<SqlHandle> {
@@ -123,6 +186,7 @@ async function openSqlite(filename: string): Promise<SqlHandle> {
   db.exec(COUNTERS_TABLE);
   db.exec(ORDERS_INDEX);
   db.exec("INSERT OR IGNORE INTO counters (name, value) VALUES ('order_number', 1000)");
+  migrateSqlite(db);
 
   const sql = wrapSqlite(db);
   return { sql, close: async () => db.close() };
@@ -170,6 +234,21 @@ function toPg(statement: string): string {
   return statement.replace(/\?/g, () => `$${++index}`);
 }
 
+async function migratePostgres(pool: Pool) {
+  const alters = [
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payid_status TEXT NOT NULL DEFAULT 'unpaid'",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS amount_due_cents INTEGER",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS design_specs JSONB",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS design_preview_png TEXT",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS engraving_details TEXT",
+  ];
+  for (const statement of alters) await pool.query(statement);
+  await pool.query(POSTGRES_DESIGN_LINKS);
+  for (const statement of ORDER_BACKFILL) await pool.query(statement);
+}
+
 async function openPostgres(url: string): Promise<SqlHandle> {
   const { Pool } = await import("pg");
   const pool = new Pool({
@@ -183,6 +262,7 @@ async function openPostgres(url: string): Promise<SqlHandle> {
   await pool.query(
     "INSERT INTO counters (name, value) VALUES ('order_number', 1000) ON CONFLICT (name) DO NOTHING",
   );
+  await migratePostgres(pool);
   return {
     sql: wrapPostgres(pool),
     close: async () => {

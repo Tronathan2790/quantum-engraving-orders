@@ -17,6 +17,13 @@ function order(overrides: Partial<Order> = {}): Order {
     notes: null,
     priceAud: 0,
     paymentStatus: "pending_payment",
+    paymentReference: "QE-1001",
+    payIdStatus: "unpaid",
+    amountDueCents: 0,
+    paidAt: null,
+    designSpecs: null,
+    designPreviewPng: null,
+    engravingDetails: null,
     status: "pending",
     pickupNote: null,
     webhookStatus: null,
@@ -44,6 +51,7 @@ describe("Sydney bench summary", () => {
           status: "completed",
           completedAt: "2026-12-01T12:30:00.000Z",
           paymentStatus: "paid_upfront",
+          payIdStatus: "paid",
           priceAud: 40,
         }),
         order({
@@ -51,12 +59,14 @@ describe("Sydney bench summary", () => {
           status: "completed",
           completedAt: "2026-12-01T13:30:00.000Z",
           paymentStatus: "pending_payment",
+          payIdStatus: "unpaid",
           priceAud: 25,
         }),
         order({
           id: "open",
           status: "in_progress",
           paymentStatus: "paid_upfront",
+          payIdStatus: "paid",
           priceAud: 10,
         }),
       ],
@@ -65,6 +75,7 @@ describe("Sydney bench summary", () => {
 
     expect(summary.completedToday).toBe(1);
     expect(summary.pending).toBe(1);
+    expect(summary.awaitingPayment).toBe(1);
     expect(summary.revenueAud).toBe(50);
   });
 });

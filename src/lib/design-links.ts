@@ -1,0 +1,276 @@
+import { randomBytes } from "node:crypto";
+
+import { blankBySku, fontById, motifById } from "@/lib/catalog";
+import { DEFAULT_DESIGN_LINK_HOURS, MAX_PREVIEW_BYTES, PAYID } from "@/lib/config";
+import { databaseDialect, getDb, type Sql } from "@/lib/db";
+import { describeBox, placementStatus, pngDataUrlBytes, webhookTotalAud } from "@/lib/design-geometry";
+import { confirmationFromOrder, isDesignToken, type DesignLinkView } from "@/lib/design-view";
+import { getOrder, insertOrder } from "@/lib/orders";
+import type { DesignSpecs, Order } from "@/lib/types";
+import type { CreateDesignLinkInput, SubmitDesignInput } from "@/lib/validation";
+import { deliverDesignerWebhook } from "@/lib/webhook";
+
+export class DesignLinkNotFoundError extends Error {
+  constructor() {
+    super("Design link not found");
+    this.name = "DesignLinkNotFoundError";
+  }
+}
+
+export class DesignLinkExpiredError extends Error {
+  constructor() {
+    super("This design link has expired");
+    this.name = "DesignLinkExpiredError";
+  }
+}
+
+export class DesignLinkUsedError extends Error {
+  readonly orderId: string | null;
+  constructor(orderId: string | null) {
+    super("This design link has already been used");
+    this.name = "DesignLinkUsedError";
+    this.orderId = orderId;
+  }
+}
+
+export class DesignLinkInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DesignLinkInputError";
+  }
+}
+
+type DesignLinkRow = {
+  token: string;
+  customer_name: string;
+  customer_psid: string | null;
+  messenger_thread_id: string | null;
+  preselected_item_id: string | null;
+  status: string;
+  order_id: string | null;
+  created_at: unknown;
+  used_at: unknown;
+  expires_at: unknown;
+};
+
+function asIso(value: unknown): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) return value.toISOString();
+  const text = String(value);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return text;
+}
+
+function isExpired(row: DesignLinkRow, now = Date.now()): boolean {
+  if (row.status === "expired") return true;
+  const expiresAt = asIso(row.expires_at);
+  if (!expiresAt) return false;
+  return new Date(expiresAt).getTime() <= now;
+}
+
+function expiryPredicate(): string {
+  if (databaseDialect() === "postgres") {
+    return "(expires_at IS NULL OR expires_at > ?::timestamptz)";
+  }
+  return "(expires_at IS NULL OR expires_at > ?)";
+}
+
+export function createDesignToken(): string {
+  return randomBytes(24).toString("base64url");
+}
+
+export async function createDesignLink(input: CreateDesignLinkInput): Promise<{
+  token: string;
+  expiresAt: string;
+}> {
+  if (input.preselectedItemId && !blankBySku(input.preselectedItemId)) {
+    throw new DesignLinkInputError("Unknown item");
+  }
+  const db = await getDb();
+  const token = createDesignToken();
+  const now = new Date();
+  const hours = input.expiresInHours ?? DEFAULT_DESIGN_LINK_HOURS;
+  const expiresAt = new Date(now.getTime() + hours * 60 * 60 * 1000).toISOString();
+  await db.run(
+    `INSERT INTO design_links (
+      token, customer_name, customer_psid, messenger_thread_id, preselected_item_id,
+      status, order_id, created_at, used_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, NULL, ?)`,
+    [
+      token,
+      input.customerName,
+      input.customerPsid ?? null,
+      input.messengerThreadId ?? null,
+      input.preselectedItemId ?? null,
+      now.toISOString(),
+      expiresAt,
+    ],
+  );
+  return { token, expiresAt };
+}
+
+async function readLink(db: Sql, token: string): Promise<DesignLinkRow | undefined> {
+  return db.get<DesignLinkRow>("SELECT * FROM design_links WHERE token = ?", [token]);
+}
+
+export async function getDesignLinkView(token: string): Promise<DesignLinkView> {
+  if (!isDesignToken(token)) return { state: "missing" };
+  const db = await getDb();
+  const row = await readLink(db, token);
+  if (!row) return { state: "missing" };
+
+  if (row.status === "active" && isExpired(row)) {
+    await db.run("UPDATE design_links SET status = 'expired' WHERE token = ? AND status = 'active'", [token]);
+    return { state: "expired" };
+  }
+  if (row.status === "expired" || isExpired(row)) return { state: "expired" };
+
+  if (row.status === "used") {
+    if (!row.order_id) return { state: "expired" };
+    const order = await getOrder(String(row.order_id));
+    if (!order) return { state: "expired" };
+    return { state: "used", confirmation: confirmationFromOrder(order) };
+  }
+
+  return {
+    state: "active",
+    customerName: String(row.customer_name),
+    preselectedItemId: row.preselected_item_id == null ? null : String(row.preselected_item_id),
+    expiresAt: asIso(row.expires_at),
+  };
+}
+
+function buildSpecs(input: SubmitDesignInput): { specs: DesignSpecs; details: string; blankName: string } {
+  const blank = blankBySku(input.itemSku);
+  if (!blank) throw new DesignLinkInputError("Unknown item");
+  const font = fontById(input.fontId);
+  if (!font) throw new DesignLinkInputError("Unknown font");
+
+  const text = input.text.trim();
+  const motifId = input.motifId ?? null;
+  const motif = motifId ? motifById(motifId) : null;
+  if (motifId && !motif) throw new DesignLinkInputError("Unknown motif");
+  if (!text && !motif) throw new DesignLinkInputError("Add engraving text or a motif");
+  if (text && !input.layout.text) throw new DesignLinkInputError("Text placement is missing");
+  if (motif && !input.layout.motif) throw new DesignLinkInputError("Motif placement is missing");
+
+  const bytes = pngDataUrlBytes(input.previewPng);
+  if (bytes == null) throw new DesignLinkInputError("Preview must be a PNG image");
+  if (bytes > MAX_PREVIEW_BYTES) throw new DesignLinkInputError("Preview image is too large");
+
+  const note = input.customerNote?.trim() ? input.customerNote.trim() : null;
+  const specs: DesignSpecs = {
+    itemSku: blank.sku,
+    text,
+    font: { id: font.id, label: font.label, family: font.family },
+    motif: motif
+      ? {
+          id: motif.id,
+          label: motif.label,
+          threshold: motif.id === "custom" ? (input.etchThreshold ?? null) : null,
+        }
+      : null,
+    layout: {
+      text: text ? input.layout.text : null,
+      motif: motif ? input.layout.motif : null,
+    },
+    safeAreaStatus: placementStatus(blank, text ? input.layout.text : null, motif ? input.layout.motif : null),
+    customerNote: note,
+  };
+  const details = [
+    `Text: ${specs.text || "(none)"}`,
+    `Font: ${specs.font.label}`,
+    `Motif: ${specs.motif?.label ?? "(none)"}`,
+    describeBox("Text box", specs.layout.text),
+    describeBox("Motif box", specs.layout.motif),
+    `Safe area: ${specs.safeAreaStatus}`,
+  ].join(" | ");
+  return { specs, details, blankName: `${blank.name} (${blank.detail})` };
+}
+
+export async function submitDesignLink(token: string, input: SubmitDesignInput): Promise<Order> {
+  if (!isDesignToken(token)) throw new DesignLinkNotFoundError();
+  const built = buildSpecs(input);
+  const blank = blankBySku(input.itemSku);
+  if (!blank) throw new DesignLinkInputError("Unknown item");
+
+  const db = await getDb();
+  const now = new Date().toISOString();
+  let orderId = "";
+
+  await db.transaction(async (tx) => {
+    const claimed = await tx.get<DesignLinkRow>(
+      `UPDATE design_links
+       SET status = 'used', used_at = ?
+       WHERE token = ? AND status = 'active' AND ${expiryPredicate()}
+       RETURNING *`,
+      [now, token, now],
+    );
+    if (!claimed) {
+      const existing = await readLink(tx, token);
+      if (!existing) throw new DesignLinkNotFoundError();
+      if (existing.status === "used") throw new DesignLinkUsedError(existing.order_id);
+      throw new DesignLinkExpiredError();
+    }
+
+    const customerName = input.customerName?.trim() || String(claimed.customer_name);
+    const amountDueCents = blank.priceCents == null ? null : blank.priceCents * input.quantity;
+    const engravingText =
+      built.specs.text || (built.specs.motif ? `Motif: ${built.specs.motif.label}` : null);
+
+    orderId = await insertOrder(tx, {
+      customerName,
+      customerPsid: claimed.customer_psid == null ? null : String(claimed.customer_psid),
+      messengerThreadId: claimed.messenger_thread_id == null ? null : String(claimed.messenger_thread_id),
+      itemSku: blank.sku,
+      itemName: built.blankName,
+      quantity: input.quantity,
+      engravingText,
+      notes: built.specs.customerNote,
+      priceCents: amountDueCents ?? 0,
+      paymentStatus: "pending_payment",
+      payIdStatus: "unpaid",
+      amountDueCents,
+      designSpecs: built.specs,
+      designPreviewPng: input.previewPng,
+      engravingDetails: built.details,
+    });
+
+    await tx.run("UPDATE design_links SET order_id = ? WHERE token = ?", [orderId, token]);
+  });
+
+  const order = await getOrder(orderId);
+  if (!order) throw new Error("Order insert failed");
+
+  const font = built.specs.font;
+  try {
+    const delivery = await deliverDesignerWebhook({
+      id: order.id,
+      orderNumber: order.orderNumber,
+      paymentReference: order.paymentReference || order.orderNumber,
+      customerName: order.customerName,
+      customerPsid: order.customerPsid,
+      messengerThreadId: order.messengerThreadId,
+      itemName: order.itemName,
+      itemSku: order.itemSku,
+      quantity: order.quantity,
+      totalAud: webhookTotalAud(order.amountDueCents),
+      amountDueCents: order.amountDueCents,
+      payid: PAYID,
+      engravingText: built.specs.text || null,
+      fontLabel: font.label,
+      motifLabel: built.specs.motif?.label ?? null,
+      customerNote: built.specs.customerNote,
+    });
+    if (delivery.webhookStatus === "failed") {
+      console.error("Designer webhook failed", delivery.webhookError);
+    }
+  } catch (error) {
+    console.error("Designer webhook failed", error);
+  }
+
+  return order;
+}

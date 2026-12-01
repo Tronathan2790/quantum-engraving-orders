@@ -1,8 +1,35 @@
 export type OrderStatus = "pending" | "in_progress" | "completed";
 
+/** How the job was recorded at intake. Messenger and the walk-in form still use this. */
 export type PaymentStatus = "paid_upfront" | "pending_payment";
 
+/** PayID settlement on the bench. */
+export type PayIdStatus = "unpaid" | "paid";
+
 export type WebhookStatus = "sent" | "failed" | "not_configured";
+
+export type SafeAreaStatus = "inside" | "outside";
+
+export type MmLayout = {
+  cxMm: number;
+  cyMm: number;
+  widthMm: number;
+  heightMm: number;
+  rotationDeg: number;
+};
+
+export type DesignSpecs = {
+  itemSku: string;
+  text: string;
+  font: { id: string; label: string; family: string };
+  motif: { id: string; label: string; threshold: number | null } | null;
+  layout: {
+    text: MmLayout | null;
+    motif: MmLayout | null;
+  };
+  safeAreaStatus: SafeAreaStatus;
+  customerNote: string | null;
+};
 
 export type Order = {
   id: string;
@@ -17,6 +44,13 @@ export type Order = {
   notes: string | null;
   priceAud: number;
   paymentStatus: PaymentStatus;
+  paymentReference: string | null;
+  payIdStatus: PayIdStatus;
+  amountDueCents: number | null;
+  paidAt: string | null;
+  designSpecs: DesignSpecs | null;
+  designPreviewPng: string | null;
+  engravingDetails: string | null;
   status: OrderStatus;
   pickupNote: string | null;
   webhookStatus: WebhookStatus | null;
@@ -39,6 +73,13 @@ export type OrderRow = {
   notes: string | null;
   price_cents: number;
   payment_status: PaymentStatus;
+  payment_reference: string | null;
+  payid_status: string | null;
+  amount_due_cents: number | string | null;
+  paid_at: unknown;
+  design_specs: unknown;
+  design_preview_png: string | null;
+  engraving_details: string | null;
   status: OrderStatus;
   pickup_note: string | null;
   webhook_status: WebhookStatus | null;

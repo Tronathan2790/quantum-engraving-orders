@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { getDb, type Sql } from "@/lib/db";
-import type { Order, OrderRow, OrderStatus } from "@/lib/types";
+import type { DesignSpecs, Order, OrderRow, OrderStatus, PayIdStatus, PaymentStatus } from "@/lib/types";
 import type { CreateOrderInput, UpdateOrderInput } from "@/lib/validation";
 import { deliverCompletionWebhook } from "@/lib/webhook";
 
@@ -19,7 +19,35 @@ export class OrderConflictError extends Error {
   }
 }
 
+function asIso(value: unknown): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) return value.toISOString();
+  const text = String(value);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return text;
+}
+
+function parseDesignSpecs(value: unknown): DesignSpecs | null {
+  if (value == null) return null;
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const specs = parsed as Partial<DesignSpecs>;
+  if (typeof specs.itemSku !== "string" || !specs.font || !specs.layout) return null;
+  return specs as DesignSpecs;
+}
+
 function mapOrder(row: OrderRow): Order {
+  const payIdStatus: PayIdStatus = row.payid_status === "paid" ? "paid" : "unpaid";
   return {
     id: String(row.id),
     orderNumber: String(row.order_number),
@@ -33,19 +61,102 @@ function mapOrder(row: OrderRow): Order {
     notes: row.notes == null ? null : String(row.notes),
     priceAud: Number(row.price_cents) / 100,
     paymentStatus: row.payment_status,
+    paymentReference: row.payment_reference == null ? null : String(row.payment_reference),
+    payIdStatus,
+    amountDueCents: row.amount_due_cents == null ? null : Number(row.amount_due_cents),
+    paidAt: asIso(row.paid_at),
+    designSpecs: parseDesignSpecs(row.design_specs),
+    designPreviewPng: row.design_preview_png == null ? null : String(row.design_preview_png),
+    engravingDetails: row.engraving_details == null ? null : String(row.engraving_details),
     status: row.status,
     pickupNote: row.pickup_note == null ? null : String(row.pickup_note),
     webhookStatus: row.webhook_status == null ? null : row.webhook_status,
     webhookError: row.webhook_error == null ? null : String(row.webhook_error),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
-    completedAt: row.completed_at == null ? null : String(row.completed_at),
+    createdAt: asIso(row.created_at) ?? String(row.created_at),
+    updatedAt: asIso(row.updated_at) ?? String(row.updated_at),
+    completedAt: asIso(row.completed_at),
   };
+}
+
+export async function getOrder(id: string): Promise<Order | null> {
+  const db = await getDb();
+  return findOrder(db, id);
 }
 
 async function findOrder(db: Sql, id: string): Promise<Order | null> {
   const row = await db.get<OrderRow>("SELECT * FROM orders WHERE id = ?", [id]);
   return row ? mapOrder(row) : null;
+}
+
+type InsertOrderFields = {
+  customerName: string;
+  customerPsid: string | null;
+  messengerThreadId: string | null;
+  itemSku: string | null;
+  itemName: string;
+  quantity: number;
+  engravingText: string | null;
+  notes: string | null;
+  priceCents: number;
+  paymentStatus: PaymentStatus;
+  payIdStatus: PayIdStatus;
+  amountDueCents: number | null;
+  designSpecs: DesignSpecs | null;
+  designPreviewPng: string | null;
+  engravingDetails: string | null;
+};
+
+export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<string> {
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  const counter = await tx.get<{ value: number | string }>(
+    "UPDATE counters SET value = value + 1 WHERE name = ? RETURNING value",
+    ["order_number"],
+  );
+  if (!counter) throw new Error("Order number counter is missing");
+  const orderNumber = `QE-${Number(counter.value)}`;
+  const paidAt = fields.payIdStatus === "paid" ? now : null;
+  await tx.run(
+    `INSERT INTO orders (
+      id, order_number, customer_name, customer_psid, messenger_thread_id,
+      item_sku, item_name, quantity, engraving_text, notes, price_cents,
+      payment_status, status, pickup_note, webhook_status, webhook_error,
+      created_at, updated_at, completed_at,
+      payment_reference, payid_status, amount_due_cents, paid_at,
+      design_specs, design_preview_png, engraving_details
+    ) VALUES (
+      ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
+      ?, 'pending', NULL, NULL, NULL,
+      ?, ?, NULL,
+      ?, ?, ?, ?,
+      ?, ?, ?
+    )`,
+    [
+      id,
+      orderNumber,
+      fields.customerName,
+      fields.customerPsid,
+      fields.messengerThreadId,
+      fields.itemSku,
+      fields.itemName,
+      fields.quantity,
+      fields.engravingText,
+      fields.notes,
+      fields.priceCents,
+      fields.paymentStatus,
+      now,
+      now,
+      orderNumber,
+      fields.payIdStatus,
+      fields.amountDueCents,
+      paidAt,
+      fields.designSpecs ? JSON.stringify(fields.designSpecs) : null,
+      fields.designPreviewPng,
+      fields.engravingDetails,
+    ],
+  );
+  return id;
 }
 
 export async function listOrders(status?: OrderStatus): Promise<Order[]> {
@@ -61,41 +172,28 @@ export async function listOrders(status?: OrderStatus): Promise<Order[]> {
 
 export async function createOrder(input: CreateOrderInput): Promise<Order> {
   const db = await getDb();
-  const id = randomUUID();
-  const now = new Date().toISOString();
   const priceCents = Math.round(input.priceAud * 100);
+  const payIdStatus: PayIdStatus = input.paymentStatus === "paid_upfront" ? "paid" : "unpaid";
+  let id = "";
 
   await db.transaction(async (tx) => {
-    const counter = await tx.get<{ value: number | string }>(
-      "UPDATE counters SET value = value + 1 WHERE name = ? RETURNING value",
-      ["order_number"],
-    );
-    if (!counter) throw new Error("Order number counter is missing");
-    const orderNumber = `QE-${Number(counter.value)}`;
-    await tx.run(
-      `INSERT INTO orders (
-        id, order_number, customer_name, customer_psid, messenger_thread_id,
-        item_sku, item_name, quantity, engraving_text, notes, price_cents,
-        payment_status, status, pickup_note, webhook_status, webhook_error,
-        created_at, updated_at, completed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, ?, ?, NULL)`,
-      [
-        id,
-        orderNumber,
-        input.customerName,
-        input.customerPsid ?? null,
-        input.messengerThreadId ?? null,
-        input.itemSku ?? null,
-        input.itemName,
-        input.quantity,
-        input.engravingText ?? null,
-        input.notes ?? null,
-        priceCents,
-        input.paymentStatus,
-        now,
-        now,
-      ],
-    );
+    id = await insertOrder(tx, {
+      customerName: input.customerName,
+      customerPsid: input.customerPsid ?? null,
+      messengerThreadId: input.messengerThreadId ?? null,
+      itemSku: input.itemSku ?? null,
+      itemName: input.itemName,
+      quantity: input.quantity,
+      engravingText: input.engravingText ?? null,
+      notes: input.notes ?? null,
+      priceCents,
+      paymentStatus: input.paymentStatus,
+      payIdStatus,
+      amountDueCents: priceCents,
+      designSpecs: null,
+      designPreviewPng: null,
+      engravingDetails: null,
+    });
   });
 
   const created = await findOrder(db, id);
@@ -133,7 +231,23 @@ export async function updateOrder(id: string, patch: UpdateOrderInput): Promise<
   };
 
   if (patch.status !== undefined) set("status", patch.status);
-  if (patch.paymentStatus !== undefined) set("payment_status", patch.paymentStatus);
+  if (patch.payIdStatus === "paid") {
+    set("payid_status", "paid");
+    set("paid_at", existing.paidAt ?? now);
+    set("payment_status", "paid_upfront");
+  } else if (patch.payIdStatus === "unpaid") {
+    set("payid_status", "unpaid");
+    set("paid_at", null);
+    set("payment_status", "pending_payment");
+  } else if (patch.paymentStatus === "paid_upfront") {
+    set("payment_status", "paid_upfront");
+    set("payid_status", "paid");
+    set("paid_at", existing.paidAt ?? now);
+  } else if (patch.paymentStatus === "pending_payment") {
+    set("payment_status", "pending_payment");
+    set("payid_status", "unpaid");
+    set("paid_at", null);
+  }
   if (patch.notes !== undefined) set("notes", patch.notes);
   if (patch.pickupNote !== undefined) set("pickup_note", patch.pickupNote);
   if (becomingComplete) set("completed_at", now);
@@ -150,6 +264,10 @@ export async function updateOrder(id: string, patch: UpdateOrderInput): Promise<
   if (!updated) throw new OrderNotFoundError();
   if (!becomingComplete) return updated;
   return saveWebhook(db, id, updated);
+}
+
+export async function setPayIdStatus(id: string, payIdStatus: PayIdStatus): Promise<Order> {
+  return updateOrder(id, { payIdStatus });
 }
 
 export async function retryCompletionWebhook(id: string): Promise<Order> {

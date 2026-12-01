@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { Mark } from "@/components/brand";
+import { DesignerLinkDialog } from "@/components/designer-link-dialog";
 import { NewOrderDialog } from "@/components/new-order-dialog";
 import { OrderCard } from "@/components/order-card";
 import { SummaryCards } from "@/components/summary-cards";
@@ -13,7 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { summarizeOrders } from "@/lib/format";
 import type { Order } from "@/lib/types";
 
-type Filter = "active" | "completed" | "all";
+type Filter = "active" | "unpaid" | "completed" | "all";
 
 type SessionInfo = {
   authenticated: boolean;
@@ -23,7 +24,7 @@ type SessionInfo = {
   sessionSecretConfigured: boolean;
 };
 
-const emptySummary = { pending: 0, completedToday: 0, revenueAud: 0 };
+const emptySummary = { pending: 0, completedToday: 0, awaitingPayment: 0, revenueAud: 0 };
 
 export function Dashboard() {
   const router = useRouter();
@@ -34,6 +35,7 @@ export function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState<"connecting" | "live" | "offline">("connecting");
   const [creating, setCreating] = useState(false);
+  const [linking, setLinking] = useState(false);
   const [freshIds, setFreshIds] = useState<string[]>([]);
   const [clock, setClock] = useState<Date | null>(null);
   const knownIds = useRef<Set<string> | null>(null);
@@ -140,6 +142,7 @@ export function Dashboard() {
   const counts = useMemo(
     () => ({
       active: orders.filter((order) => order.status !== "completed").length,
+      unpaid: orders.filter((order) => order.payIdStatus !== "paid").length,
       completed: orders.filter((order) => order.status === "completed").length,
       all: orders.length,
     }),
@@ -147,6 +150,7 @@ export function Dashboard() {
   );
   const visible = orders.filter((order) => {
     if (filter === "active") return order.status !== "completed";
+    if (filter === "unpaid") return order.payIdStatus !== "paid";
     if (filter === "completed") return order.status === "completed";
     return true;
   });
@@ -191,7 +195,10 @@ export function Dashboard() {
             <h1 className="font-display text-3xl leading-none sm:text-4xl">Quantum Engraving</h1>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button type="button" variant="outline" className="h-10 px-3" onClick={() => setLinking(true)}>
+            New Designer Link
+          </Button>
           <Button type="button" className="h-10 px-3" onClick={() => setCreating(true)}>
             + New Order
           </Button>
@@ -251,13 +258,24 @@ export function Dashboard() {
         <Tabs
           value={filter}
           onValueChange={(value) => {
-            if (value === "active" || value === "completed" || value === "all") setFilter(value);
+            if (value === "active" || value === "unpaid" || value === "completed" || value === "all") {
+              setFilter(value);
+            }
           }}
         >
-          <TabsList aria-label="Order filters" className="grid h-11 w-full grid-cols-3">
-            <TabsTrigger value="active">Active {counts.active}</TabsTrigger>
-            <TabsTrigger value="completed">Completed {counts.completed}</TabsTrigger>
-            <TabsTrigger value="all">All {counts.all}</TabsTrigger>
+          <TabsList aria-label="Order filters" className="grid h-auto min-h-11 w-full grid-cols-4">
+            <TabsTrigger value="active" className="px-1 text-[11px] whitespace-normal sm:text-sm">
+              Active {counts.active}
+            </TabsTrigger>
+            <TabsTrigger value="unpaid" className="px-1 text-[11px] whitespace-normal sm:text-sm">
+              Unpaid {counts.unpaid}
+            </TabsTrigger>
+            <TabsTrigger value="completed" className="px-1 text-[11px] whitespace-normal sm:text-sm">
+              Completed {counts.completed}
+            </TabsTrigger>
+            <TabsTrigger value="all" className="px-1 text-[11px] whitespace-normal sm:text-sm">
+              All {counts.all}
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -298,6 +316,7 @@ export function Dashboard() {
         ) : null}
       </section>
 
+      <DesignerLinkDialog open={linking} onOpenChange={setLinking} />
       <NewOrderDialog
         open={creating}
         onOpenChange={setCreating}
@@ -326,7 +345,9 @@ function EmptyState({ filter, onCreate }: { filter: Filter; onCreate: () => void
   const copy =
     filter === "completed"
       ? "Nothing has been marked completed yet."
-      : filter === "all"
+      : filter === "unpaid"
+        ? "No orders are waiting on PayID."
+        : filter === "all"
         ? "No orders yet. Messenger jobs and walk-ins will sit here."
         : "The bench is clear. Messenger orders land here as soon as the bot confirms them.";
   return (
