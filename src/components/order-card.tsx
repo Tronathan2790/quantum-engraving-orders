@@ -396,8 +396,7 @@ export function OrderCard({
               {invoiceActionLabel(order, saving === "invoice")}
             </Button>
           </div>
-          {order.lastEmailError &&
-          (order.confirmationEmailStatus === "failed" || order.invoiceEmailStatus === "failed") ? (
+          {order.lastEmailError ? (
             <p className="text-xs leading-5 text-destructive">{order.lastEmailError}</p>
           ) : null}
         </section>

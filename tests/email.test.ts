@@ -12,6 +12,7 @@ import { POST as sendEmail } from "@/app/api/orders/[id]/email/route";
 import { POST as markPayment } from "@/app/api/orders/[id]/payment/route";
 import { PATCH } from "@/app/api/orders/[id]/route";
 import { POST } from "@/app/api/orders/route";
+import { orderConfirmationTemplate, paidInvoiceTemplate } from "@/emails/templates";
 import { BLANKS } from "@/lib/catalog";
 import {
   EMAIL_EVENTS_INDEX,
@@ -27,6 +28,7 @@ import {
   businessAbn,
   escapeHtml,
   gstRegistered,
+  publicBaseUrl,
   renderOrderConfirmation,
   renderPaidInvoice,
   sanitizeHeader,
@@ -142,6 +144,8 @@ describe("email validation", () => {
       expect(updateOrderSchema.safeParse({ customerEmail: attack }).success).toBe(false);
     }
 
+    expect(createOrderSchema.safeParse({ ...sample, customerEmail: "not-an-email" }).success).toBe(false);
+    expect(updateOrderSchema.safeParse({ customerEmail: "not-an-email" }).success).toBe(false);
     expect(createOrderSchema.safeParse({ ...sample }).success).toBe(true);
     expect(createOrderSchema.safeParse({ ...sample, customerEmail: null }).success).toBe(true);
     const parsed = createOrderSchema.parse({ ...sample, customerEmail: "  Sarah@Example.com " });
@@ -209,6 +213,7 @@ describe("email templates", () => {
     expect(withPreview.html).not.toContain("data:image");
     expect(withPreview.html).toContain("Pay $49.00 AUD to Quantum Engraving (PayID 0466 716 023) using reference QE-1042");
     expect(nonAscii(withPreview.html)).toEqual([]);
+    expect(orderConfirmationTemplate).toBe(readFileSync("src/emails/order-confirmation.html", "utf8"));
     expect(nonAscii(readFileSync("src/emails/order-confirmation.html", "utf8"))).toEqual([]);
 
     const without = renderOrderConfirmation(
@@ -235,6 +240,7 @@ describe("email templates", () => {
     expect(plain.text).toContain("Total Paid (AUD)");
     expect(plain.text).not.toMatch(/\bGST\b/);
     expect(nonAscii(plain.html)).toEqual([]);
+    expect(paidInvoiceTemplate).toBe(readFileSync("src/emails/paid-invoice-receipt.html", "utf8"));
     expect(nonAscii(readFileSync("src/emails/paid-invoice-receipt.html", "utf8"))).toEqual([]);
 
     process.env.BUSINESS_ABN = "  18 360 168 512  ";
@@ -256,6 +262,17 @@ describe("email templates", () => {
     process.env.GST_REGISTERED = "false";
     const stillPlain = renderPaidInvoice(orderFixture());
     expect(stillPlain.html).not.toMatch(/tax invoice/i);
+  });
+
+  it("keeps email image links on https except for localhost", () => {
+    process.env.PUBLIC_BASE_URL = "http://example.com";
+    expect(publicBaseUrl()).toBe("https://quantum-engraving.com");
+    process.env.PUBLIC_BASE_URL = "http://localhost:43123";
+    expect(publicBaseUrl()).toBe("http://localhost:43123");
+    process.env.PUBLIC_BASE_URL = "http://127.0.0.1:43123";
+    expect(publicBaseUrl()).toBe("http://127.0.0.1:43123");
+    process.env.PUBLIC_BASE_URL = "https://quantum-engraving.test/ignored";
+    expect(publicBaseUrl()).toBe("https://quantum-engraving.test");
   });
 });
 
@@ -446,7 +463,7 @@ describe("transactional email delivery", () => {
     expect(ok.status).toBe(200);
     expect(ok.headers.get("content-type")).toBe("image/png");
     expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(ok.headers.get("cache-control")).toBe("public, max-age=86400, immutable");
+    expect(ok.headers.get("cache-control")).toBe("private, max-age=3600");
     const bytes = Buffer.from(await ok.arrayBuffer());
     expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -751,6 +768,92 @@ describe("transactional email delivery", () => {
     releaseReceipt();
     await resends;
     expect(calls).toBe(1);
+  });
+
+  it("rejects an email that is not an address on create, edit, and designer submit", async () => {
+    const created = await create({ customerEmail: "not-an-email" });
+    expect(created.response.status).toBe(400);
+
+    const order = await create();
+    const edited = await PATCH(
+      jsonBody(`/api/orders/${order.body.id}`, { customerEmail: "not-an-email" }, { method: "PATCH" }),
+      { params: Promise.resolve({ id: order.body.id }) },
+    );
+    expect(edited.status).toBe(400);
+    expect(((await edited.json()) as Order).customerEmail).toBeUndefined();
+
+    const { payload } = await issueLink();
+    const submitted = await submitDesign(
+      request(`/api/design/${payload.token}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(designBody({ customerEmail: "not-an-email" })),
+      }),
+      { params: Promise.resolve({ token: payload.token }) },
+    );
+    expect(submitted.status).toBe(400);
+  });
+
+  it("reclaims a sending lock older than two minutes and leaves a fresh lock alone", async () => {
+    process.env.RESEND_API_KEY = "re_test_key";
+    const { body } = await create({ customerEmail: "sarah@example.com" });
+    const db = await getDb();
+    await db.run(
+      "UPDATE orders SET confirmation_email_status = 'sending', updated_at = ? WHERE id = ?",
+      [new Date().toISOString(), body.id],
+    );
+    const blocked = await deliverOrderEmail(body.id, "confirmation", { mode: "manual", resend: false });
+    expect(blocked.confirmationEmailStatus).toBe("sending");
+    expect(resendCalls()).toHaveLength(0);
+
+    const stale = new Date(Date.now() - 2 * 60 * 1000 - 5_000).toISOString();
+    await db.run(
+      "UPDATE orders SET confirmation_email_status = 'sending', confirmation_email_sent_at = NULL, updated_at = ? WHERE id = ?",
+      [stale, body.id],
+    );
+    const reclaimed = await deliverOrderEmail(body.id, "confirmation", { mode: "manual", resend: false });
+    expect(reclaimed.confirmationEmailStatus).toBe("sent");
+    expect(reclaimed.confirmationEmailSentAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(resendCalls()).toHaveLength(1);
+  });
+
+  it("records a failure when the Resend request times out", async () => {
+    process.env.RESEND_API_KEY = "re_test_key";
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(
+      AbortSignal.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")),
+    );
+    vi.mocked(fetch).mockImplementation(async (_url, init) => {
+      if (init?.signal?.aborted) throw init.signal.reason;
+      return Response.json({ id: "msg_late" });
+    });
+    const { body } = await create({ customerEmail: "sarah@example.com" });
+    const result = await deliverOrderEmail(body.id, "confirmation", { mode: "manual", resend: false });
+    expect(result.confirmationEmailStatus).toBe("failed");
+    expect(result.confirmationEmailSentAt).toBeNull();
+    expect(result.lastEmailError).toBe("Email provider timed out");
+    const events = await listOrderEmailEvents(body.id);
+    expect(events[0]).toMatchObject({ kind: "confirmation", status: "failed", error: "Email provider timed out" });
+  });
+
+  it("keeps the original sent time when a later resend fails", async () => {
+    process.env.RESEND_API_KEY = "re_test_key";
+    const { body } = await create({ customerEmail: "sarah@example.com" });
+    const sent = await deliverOrderEmail(body.id, "confirmation", { mode: "manual", resend: false });
+    expect(sent.confirmationEmailStatus).toBe("sent");
+    const sentAt = sent.confirmationEmailSentAt;
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ message: "provider down" }, { status: 500 }));
+    const again = await deliverOrderEmail(body.id, "confirmation", { mode: "manual", resend: true });
+    expect(again.confirmationEmailSentAt).toBe(sentAt);
+    expect(again.confirmationEmailStatus).toBe("sent");
+    expect(again.lastEmailError).toContain("provider down");
+    const events = await listOrderEmailEvents(body.id);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "confirmation", status: "sent" }),
+        expect.objectContaining({ kind: "confirmation_resend", status: "failed" }),
+      ]),
+    );
+    expect(events).toHaveLength(2);
   });
 });
 

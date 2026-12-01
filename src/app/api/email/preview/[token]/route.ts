@@ -40,7 +40,7 @@ export async function GET(
         "content-type": "image/png",
         "content-length": String(png.length),
         "x-content-type-options": "nosniff",
-        "cache-control": "public, max-age=86400, immutable",
+        "cache-control": "private, max-age=3600",
         "referrer-policy": "no-referrer",
       },
     });

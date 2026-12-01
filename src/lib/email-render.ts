@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-
 import { blankBySku } from "@/lib/catalog";
+import { orderConfirmationTemplate, paidInvoiceTemplate } from "@/emails/templates";
 import {
   CONTACT_EMAIL,
   FACEBOOK_LABEL,
@@ -58,8 +56,11 @@ export function publicBaseUrl(): string {
   if (!configured) return fallback;
   try {
     const url = new URL(configured);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return fallback;
-    return url.origin;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    const local = host === "localhost" || host === "127.0.0.1" || host === "::1";
+    if (url.protocol === "https:") return url.origin;
+    if (url.protocol === "http:" && local) return url.origin;
+    return fallback;
   } catch {
     return fallback;
   }
@@ -71,19 +72,8 @@ export type RenderedEmail = {
   text: string;
 };
 
-type TemplateName = "order-confirmation.html" | "paid-invoice-receipt.html";
-
-let templateCache: Record<TemplateName, string> | null = null;
-
-function template(name: TemplateName): string {
-  if (!templateCache) {
-    const dir = path.join(process.cwd(), "src/emails");
-    templateCache = {
-      "order-confirmation.html": readFileSync(path.join(dir, "order-confirmation.html"), "utf8"),
-      "paid-invoice-receipt.html": readFileSync(path.join(dir, "paid-invoice-receipt.html"), "utf8"),
-    };
-  }
-  return templateCache[name];
+function template(name: "order-confirmation.html" | "paid-invoice-receipt.html"): string {
+  return name === "order-confirmation.html" ? orderConfirmationTemplate : paidInvoiceTemplate;
 }
 
 function applyTemplate(source: string, vars: Record<string, string>): string {

@@ -14,6 +14,8 @@ export type EmailKind = "confirmation" | "invoice";
 export type DeliverOptions = { mode: "auto" } | { mode: "manual"; resend: boolean };
 
 const NOT_CONFIGURED = "Email is not configured";
+const RESEND_TIMEOUT_MS = 10_000;
+const STALE_SENDING_MS = 2 * 60 * 1000;
 
 const COLUMNS: Record<EmailKind, { status: string; sentAt: string }> = {
   confirmation: {
@@ -87,8 +89,10 @@ async function postResend(input: { to: string; subject: string; html: string; te
         text: input.text,
         reply_to: replyTo,
       }),
+      signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    if (isTimeoutError(error)) throw new Error("Email provider timed out");
     throw new Error("Email provider could not be reached");
   }
   const body = (await response.json().catch(() => null)) as { id?: unknown; message?: unknown } | null;
@@ -103,8 +107,15 @@ function HEADER_BROKEN(value: string): boolean {
   return /[\r\n\u0000]/.test(value);
 }
 
+function isTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("name" in error)) return false;
+  return error.name === "AbortError" || error.name === "TimeoutError";
+}
+
 async function claim(db: Sql, orderId: string, kind: EmailKind, resend: boolean): Promise<boolean> {
-  const now = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const staleBefore = new Date(now.getTime() - STALE_SENDING_MS).toISOString();
   const column = COLUMNS[kind];
   const sentGuard = resend ? "" : `AND ${column.sentAt} IS NULL`;
   const row = await db.get<{ id: string }>(
@@ -113,9 +124,12 @@ async function claim(db: Sql, orderId: string, kind: EmailKind, resend: boolean)
      WHERE id = ?
        AND customer_email IS NOT NULL
        ${sentGuard}
-       AND ${column.status} IS DISTINCT FROM 'sending'
+       AND (
+         ${column.status} IS DISTINCT FROM 'sending'
+         OR updated_at < ?
+       )
      RETURNING id`,
-    [now, orderId],
+    [nowIso, orderId, staleBefore],
   );
   return Boolean(row);
 }
@@ -154,7 +168,12 @@ async function markFailed(db: Sql, orderId: string, kind: EmailKind, message: st
   const column = COLUMNS[kind];
   await db.run(
     `UPDATE orders
-     SET ${column.status} = 'failed', last_email_error = ?, updated_at = ?
+     SET ${column.status} = CASE
+           WHEN ${column.sentAt} IS NOT NULL THEN 'sent'
+           ELSE 'failed'
+         END,
+         last_email_error = ?,
+         updated_at = ?
      WHERE id = ?`,
     [message, now, orderId],
   );
