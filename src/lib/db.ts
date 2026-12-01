@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
@@ -78,6 +79,52 @@ const SQLITE_PAID_AT_BACKFILL =
  */
 export const POSTGRES_PAID_AT_BACKFILL =
   "UPDATE orders SET paid_at = NULLIF(updated_at, '')::timestamptz WHERE payid_status = 'paid' AND paid_at IS NULL";
+
+export const POSTGRES_EMAIL_ALTERS = [
+  "ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT",
+  "ALTER TABLE orders ADD COLUMN IF NOT EXISTS preview_public_token TEXT",
+  "ALTER TABLE orders ADD COLUMN IF NOT EXISTS confirmation_email_sent_at TIMESTAMPTZ",
+  "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_email_sent_at TIMESTAMPTZ",
+  "ALTER TABLE orders ADD COLUMN IF NOT EXISTS confirmation_email_status TEXT",
+  "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_email_status TEXT",
+  "ALTER TABLE orders ADD COLUMN IF NOT EXISTS last_email_error TEXT",
+];
+
+export const POSTGRES_EMAIL_EVENTS = `
+CREATE TABLE IF NOT EXISTS order_email_events (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES orders(id),
+  kind TEXT NOT NULL,
+  to_email TEXT NOT NULL,
+  provider_message_id TEXT,
+  status TEXT NOT NULL,
+  error TEXT,
+  created_at TIMESTAMPTZ NOT NULL
+)`;
+
+const SQLITE_EMAIL_EVENTS = `
+CREATE TABLE IF NOT EXISTS order_email_events (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  to_email TEXT NOT NULL,
+  provider_message_id TEXT,
+  status TEXT NOT NULL,
+  error TEXT,
+  created_at TEXT NOT NULL
+)`;
+
+export const EMAIL_EVENTS_INDEX = `
+CREATE INDEX IF NOT EXISTS order_email_events_order_created_idx
+ON order_email_events (order_id, created_at DESC)`;
+
+export const PREVIEW_TOKEN_INDEX = `
+CREATE UNIQUE INDEX IF NOT EXISTS orders_preview_public_token_idx
+ON orders (preview_public_token)`;
+
+function newPreviewToken(): string {
+  return randomBytes(32).toString("hex");
+}
 
 const SQLITE_DESIGN_LINKS = `
 CREATE TABLE IF NOT EXISTS design_links (
@@ -187,12 +234,34 @@ function migrateSqlite(db: DatabaseSync) {
   ensureSqliteColumn(db, "orders", "customer_email", "TEXT");
   ensureSqliteColumn(db, "orders", "review_nudge_sent_at", "TEXT");
   ensureSqliteColumn(db, "orders", "review_nudge_due_at", "TEXT");
+  ensureSqliteColumn(db, "orders", "preview_public_token", "TEXT");
+  ensureSqliteColumn(db, "orders", "confirmation_email_sent_at", "TEXT");
+  ensureSqliteColumn(db, "orders", "invoice_email_sent_at", "TEXT");
+  ensureSqliteColumn(db, "orders", "confirmation_email_status", "TEXT");
+  ensureSqliteColumn(db, "orders", "invoice_email_status", "TEXT");
+  ensureSqliteColumn(db, "orders", "last_email_error", "TEXT");
   db.exec(SQLITE_DESIGN_LINKS);
   ensureSqliteColumn(db, "design_links", "channel", "TEXT NOT NULL DEFAULT 'messenger'");
   ensureSqliteColumn(db, "design_links", "initial_quantity", "INTEGER");
   ensureSqliteColumn(db, "design_links", "bundle_id", "TEXT");
+  db.exec(SQLITE_EMAIL_EVENTS);
+  db.exec(EMAIL_EVENTS_INDEX);
+  db.exec(PREVIEW_TOKEN_INDEX);
   for (const statement of ORDER_BACKFILL) db.exec(statement);
   db.exec(SQLITE_PAID_AT_BACKFILL);
+  backfillSqlitePreviewTokens(db);
+}
+
+function backfillSqlitePreviewTokens(db: DatabaseSync) {
+  const rows = db
+    .prepare(
+      "SELECT id FROM orders WHERE design_preview_png IS NOT NULL AND preview_public_token IS NULL",
+    )
+    .all() as Array<{ id: string }>;
+  const update = db.prepare(
+    "UPDATE orders SET preview_public_token = ? WHERE id = ? AND preview_public_token IS NULL",
+  );
+  for (const row of rows) update.run(newPreviewToken(), row.id);
 }
 
 async function openSqlite(filename: string): Promise<SqlHandle> {
@@ -267,9 +336,9 @@ async function migratePostgres(pool: Pool) {
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS gift_wrap INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS gift_wrap_price_cents INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT",
-    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS review_nudge_sent_at TIMESTAMPTZ",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS review_nudge_due_at TIMESTAMPTZ",
+    ...POSTGRES_EMAIL_ALTERS,
   ];
   for (const statement of alters) await pool.query(statement);
   await pool.query(POSTGRES_DESIGN_LINKS);
@@ -279,8 +348,24 @@ async function migratePostgres(pool: Pool) {
     "ALTER TABLE design_links ADD COLUMN IF NOT EXISTS bundle_id TEXT",
   ];
   for (const statement of linkAlters) await pool.query(statement);
+  await pool.query(POSTGRES_EMAIL_EVENTS);
+  await pool.query(EMAIL_EVENTS_INDEX);
+  await pool.query(PREVIEW_TOKEN_INDEX);
   for (const statement of ORDER_BACKFILL) await pool.query(statement);
   await pool.query(POSTGRES_PAID_AT_BACKFILL);
+  await backfillPostgresPreviewTokens(pool);
+}
+
+async function backfillPostgresPreviewTokens(pool: Pool) {
+  const existing = await pool.query<{ id: string }>(
+    "SELECT id FROM orders WHERE design_preview_png IS NOT NULL AND preview_public_token IS NULL",
+  );
+  for (const row of existing.rows) {
+    await pool.query(
+      "UPDATE orders SET preview_public_token = $1 WHERE id = $2 AND preview_public_token IS NULL",
+      [newPreviewToken(), row.id],
+    );
+  }
 }
 
 async function openPostgres(url: string): Promise<SqlHandle> {

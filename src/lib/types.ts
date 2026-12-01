@@ -8,6 +8,8 @@ export type PayIdStatus = "unpaid" | "paid";
 
 export type WebhookStatus = "sent" | "failed" | "not_configured";
 
+export type EmailDeliveryStatus = "sending" | "sent" | "failed" | "skipped";
+
 export type SafeAreaStatus = "inside" | "outside";
 
 export type OrderChannel = "website" | "messenger";
@@ -61,6 +63,7 @@ export type Order = {
   id: string;
   orderNumber: string;
   customerName: string;
+  customerEmail: string | null;
   customerPsid: string | null;
   messengerThreadId: string | null;
   itemSku: string | null;
@@ -76,13 +79,18 @@ export type Order = {
   paidAt: string | null;
   designSpecs: DesignSpecs | null;
   designPreviewPng: string | null;
+  previewPublicToken: string | null;
   engravingDetails: string | null;
   giftWrap: boolean;
   giftWrapPriceAud: number;
   channel: OrderChannel | null;
-  customerEmail: string | null;
   reviewNudgeSentAt: string | null;
   reviewNudgeDueAt: string | null;
+  confirmationEmailStatus: EmailDeliveryStatus | null;
+  confirmationEmailSentAt: string | null;
+  invoiceEmailStatus: EmailDeliveryStatus | null;
+  invoiceEmailSentAt: string | null;
+  lastEmailError: string | null;
   status: OrderStatus;
   pickupNote: string | null;
   webhookStatus: WebhookStatus | null;
@@ -96,6 +104,7 @@ export type OrderRow = {
   id: string;
   order_number: string;
   customer_name: string;
+  customer_email?: string | null;
   customer_psid: string | null;
   messenger_thread_id: string | null;
   item_sku: string | null;
@@ -111,13 +120,18 @@ export type OrderRow = {
   paid_at: unknown;
   design_specs: unknown;
   design_preview_png: string | null;
+  preview_public_token?: string | null;
   engraving_details: string | null;
   gift_wrap?: number | boolean | null;
   gift_wrap_price_cents?: number | string | null;
   channel?: string | null;
-  customer_email?: string | null;
   review_nudge_sent_at?: unknown;
   review_nudge_due_at?: unknown;
+  confirmation_email_status?: string | null;
+  confirmation_email_sent_at?: unknown;
+  invoice_email_status?: string | null;
+  invoice_email_sent_at?: unknown;
+  last_email_error?: string | null;
   status: OrderStatus;
   pickup_note: string | null;
   webhook_status: WebhookStatus | null;

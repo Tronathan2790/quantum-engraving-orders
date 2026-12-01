@@ -301,6 +301,32 @@ export function resolveChoice(key: string, byo: Blank): DesignerChoice {
   return choiceForBlank(BLANKS[0]);
 }
 
+export function requestedDesignKey(input: {
+  item?: string | null;
+  sku?: string | null;
+  bundle?: string | null;
+}): string | null {
+  const bundle = input.bundle?.trim();
+  if (bundle) return bundle;
+  const sku = input.sku?.trim();
+  if (sku) return sku;
+  const item = input.item?.trim();
+  if (!item) return null;
+  if (ITEM_TO_KEY[item]) return ITEM_TO_KEY[item];
+  const set = setById(item);
+  if (set) return set.sku;
+  return item;
+}
+
+export function isChoicePublished(key: string, flags: PublishFlags = publishFlagsFromEnv()): boolean {
+  if (key === BYO_KEY || blankBySku(key)) return true;
+  const set = setBySku(key) ?? setById(key);
+  if (set) return isVisible(set.visibility, flags);
+  const bundle = bundleById(key);
+  if (bundle) return isVisible(bundle.visibility, flags);
+  return false;
+}
+
 export function isKnownDesignItem(id: string): boolean {
   if (id === BYO_KEY) return true;
   if (blankBySku(id)) return true;

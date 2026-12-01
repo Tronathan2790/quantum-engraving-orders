@@ -2,9 +2,13 @@ import { createPublicDesignSession } from "@/lib/design-links";
 import { designLinkUrl } from "@/lib/design-view";
 import { errorResponse, json, readJson } from "@/lib/http";
 import { publishFlagsFromEnv } from "@/lib/offers";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { publicDesignSessionSchema } from "@/lib/validation";
 
 export async function POST(request: Request) {
+  if (!rateLimit(`design-session:${clientIp(request)}`, 8, 10 * 60_000)) {
+    return json({ error: "Too many design requests. Try again shortly." }, 429);
+  }
   const body = await readJson(request);
   if (!body.ok) return body.response;
 

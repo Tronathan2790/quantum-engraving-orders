@@ -12,6 +12,16 @@ export const PAYID = "0466716023";
 
 export const PAYID_NAME = "Quantum Engraving";
 
+export const CONTACT_EMAIL = "quantum.engravings@gmail.com";
+
+export const WEBSITE_URL = "https://quantum-engraving.com";
+
+export const FACEBOOK_URL = "https://www.facebook.com/1191214420747962";
+
+export const FACEBOOK_LABEL = "Quantum-Engraving Mildura on Facebook";
+
+export const DEFAULT_EMAIL_FROM = "Quantum Engraving <orders@quantum-engraving.com>";
+
 export const MAX_PREVIEW_BYTES = 350 * 1024;
 
 export const DEFAULT_DESIGN_LINK_HOURS = 72;

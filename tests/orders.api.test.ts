@@ -8,6 +8,7 @@ import { GET, POST } from "@/app/api/orders/route";
 import { createSessionToken, verifySessionToken } from "@/lib/auth";
 import { DEV_DASHBOARD_PASSWORD } from "@/lib/config";
 import { resetDbForTests } from "@/lib/db";
+import { resetRateLimitsForTests } from "@/lib/rate-limit";
 import type { Order } from "@/lib/types";
 import { webhookSignatureHeader } from "@/lib/webhook";
 
@@ -85,6 +86,10 @@ describe("orders API", () => {
     process.env.SESSION_SECRET = "test-session-secret";
     delete process.env.ORDER_COMPLETED_WEBHOOK_URL;
     delete process.env.ORDER_COMPLETED_WEBHOOK_SECRET;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.BUSINESS_ABN;
+    delete process.env.GST_REGISTERED;
+    resetRateLimitsForTests();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("ok", { status: 200 })),

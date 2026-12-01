@@ -2,9 +2,16 @@ export const FACEBOOK_REVIEW_URL = "https://www.facebook.com/1191214420747962/re
 export const FACEBOOK_PAGE_URL = "https://www.facebook.com/1191214420747962";
 export const MESSENGER_URL = "https://m.me/1191214420747962";
 
-export function googleReviewUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+export function googleReviewUrl(env: Record<string, string | undefined> = process.env): string | null {
   const value = env.GOOGLE_REVIEW_URL?.trim();
-  return value ? value : null;
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 export function reviewNudgeDelayHours(env: NodeJS.ProcessEnv = process.env): number {

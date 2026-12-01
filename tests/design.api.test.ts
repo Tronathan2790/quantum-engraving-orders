@@ -10,6 +10,7 @@ import { PATCH } from "@/app/api/orders/[id]/route";
 import { GET, POST } from "@/app/api/orders/route";
 import { BLANKS } from "@/lib/catalog";
 import { getDb, POSTGRES_PAID_AT_BACKFILL, resetDbForTests } from "@/lib/db";
+import { resetRateLimitsForTests } from "@/lib/rate-limit";
 import { initialLayers, placementStatus } from "@/lib/design-geometry";
 import type { Order } from "@/lib/types";
 import { webhookSignatureHeader } from "@/lib/webhook";
@@ -77,6 +78,10 @@ describe("designer and PayID", () => {
     process.env.NEXT_PUBLIC_APP_URL = "https://orders.example";
     delete process.env.ORDER_COMPLETED_WEBHOOK_URL;
     delete process.env.ORDER_COMPLETED_WEBHOOK_SECRET;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.BUSINESS_ABN;
+    delete process.env.GST_REGISTERED;
+    resetRateLimitsForTests();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("ok", { status: 200 })),

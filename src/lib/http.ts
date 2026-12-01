@@ -4,6 +4,7 @@ import {
   DesignLinkInputError,
   DesignLinkNotFoundError,
 } from "@/lib/design-links";
+import { EmailRequestError } from "@/lib/email-errors";
 import { OrderConflictError, OrderNotFoundError } from "@/lib/orders";
 
 export function json(data: unknown, status = 200): Response {
@@ -36,6 +37,7 @@ export function errorResponse(error: unknown): Response {
   if (error instanceof DesignLinkExpiredError) return json({ error: error.message }, 410);
   if (error instanceof DesignLinkInputError) return json({ error: error.message }, 400);
   if (error instanceof OrderConflictError) return json({ error: error.message }, 409);
+  if (error instanceof EmailRequestError) return json({ error: error.message }, error.status);
   console.error(error);
   return json({ error: "Something went wrong" }, 500);
 }

@@ -1,60 +1,65 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
+import { Confirmation } from "@/components/designer/confirmation";
+import { DesignStudio } from "@/components/designer/design-studio";
 import { DesignerShell } from "@/components/designer/designer-shell";
+import { confirmationFromOrder } from "@/lib/design-view";
+import { isChoicePublished, resolvePublicSelection, type PublishFlags } from "@/lib/offers";
+import type { Order } from "@/lib/types";
+
+const CLOSED_FLAGS: PublishFlags = { wine: false, slate: false, pet: false };
 
 export function PublicDesign() {
-  const router = useRouter();
   const search = useSearchParams();
-  const [failed, setFailed] = useState(false);
-  const query = search.toString();
+  const [publish, setPublish] = useState<PublishFlags>(CLOSED_FLAGS);
+  const [ready, setReady] = useState(false);
+  const [ordered, setOrdered] = useState<Order | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    const storedKey = `qe-public-design:${query}`;
-    const existing = window.sessionStorage.getItem(storedKey);
-    if (existing) {
-      router.replace(`/design/${existing}`);
-      return;
-    }
-    const qty = Number(search.get("qty"));
-    void fetch("/api/design/session", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        item: search.get("item"),
-        sku: search.get("sku"),
-        bundle: search.get("bundle"),
-        qty: Number.isFinite(qty) && qty > 0 ? qty : undefined,
-      }),
-    })
+    void fetch("/api/design/catalog", { cache: "no-store" })
       .then(async (response) => {
-        const body = (await response.json()) as { token?: string; error?: string };
-        if (!response.ok || !body.token) throw new Error(body.error ?? "Could not open the designer");
-        window.sessionStorage.setItem(storedKey, body.token);
-        if (!cancelled) router.replace(`/design/${body.token}`);
+        const body = (await response.json()) as { publish?: PublishFlags };
+        if (!cancelled && body.publish) setPublish(body.publish);
       })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setReady(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [query, router, search]);
+  }, []);
 
-  if (failed) {
+  if (ordered) return <Confirmation confirmation={confirmationFromOrder(ordered)} />;
+  if (!ready) {
     return (
       <DesignerShell>
-        <p className="mt-8 text-sm text-[#eccd8c]">The designer could not be opened. Refresh and try again.</p>
+        <div className="mt-8 h-64 animate-pulse rounded-2xl border border-[#eccd8c]/15 bg-[#211912]" />
       </DesignerShell>
     );
   }
 
+  const qty = Number(search.get("qty"));
+  const selection = resolvePublicSelection({
+    item: search.get("item"),
+    sku: search.get("sku"),
+    bundle: search.get("bundle"),
+    qty: Number.isFinite(qty) ? qty : null,
+  });
+  const key = isChoicePublished(selection.key, publish) ? selection.key : "QE-BB-L";
+
   return (
-    <DesignerShell>
-      <div className="mt-8 h-64 animate-pulse rounded-2xl border border-[#eccd8c]/15 bg-[#211912]" />
-    </DesignerShell>
+    <DesignStudio
+      customerName=""
+      preselectedItemId={key}
+      initialQuantity={selection.quantity}
+      publish={publish}
+      token=""
+      onOrdered={setOrdered}
+    />
   );
 }

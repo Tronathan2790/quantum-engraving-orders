@@ -11,9 +11,11 @@ import {
   byoMaterial,
   clampQuantity,
   defaultByoBlank,
+  isChoicePublished,
   isKnownDesignItem,
   makeByoDetails,
   publishFlagsFromEnv,
+  requestedDesignKey,
   resolveChoice,
   resolvePublicSelection,
   setBySku,
@@ -135,6 +137,10 @@ export async function createPublicDesignSession(input: PublicDesignSessionInput)
   key: string;
   quantity: number;
 }> {
+  const requested = requestedDesignKey(input);
+  if (requested && isKnownDesignItem(requested) && !isChoicePublished(requested)) {
+    throw new DesignLinkInputError("That set is not available yet");
+  }
   const selection = resolvePublicSelection({
     item: input.item,
     sku: input.sku,
@@ -224,6 +230,9 @@ function buildSpecs(input: SubmitDesignInput): {
     choice = resolveChoice(input.itemSku, defaultByoBlank());
   } else {
     throw new DesignLinkInputError("Unknown item");
+  }
+  if ((choice.kind === "set" || choice.kind === "bundle") && !isChoicePublished(choice.key)) {
+    throw new DesignLinkInputError("That set is not available yet");
   }
 
   const font = fontById(input.fontId);
@@ -343,6 +352,7 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       giftWrap,
       giftWrapPriceCents: totals.giftWrapPriceCents,
       channel,
+      customerEmail: input.customerEmail ?? null,
     });
 
     await tx.run("UPDATE design_links SET order_id = ? WHERE token = ?", [orderId, token]);
@@ -404,5 +414,14 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
     console.error("Designer webhook failed", error);
   }
 
-  return order;
+  try {
+    const { deliverOrderEmail } = await import("@/lib/email");
+    return await deliverOrderEmail(order.id, "confirmation", { mode: "auto" });
+  } catch (error) {
+    console.error("confirmation email failed", {
+      orderNumber: order.orderNumber,
+      error: error instanceof Error ? error.name : "error",
+    });
+    return order;
+  }
 }
