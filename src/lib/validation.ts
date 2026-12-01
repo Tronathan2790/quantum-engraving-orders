@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+const HEADER_BREAK = /[\r\n\u0000]/;
+
 function optionalText(max: number) {
   return z.preprocess((value) => {
     if (value == null) return value;
@@ -7,6 +9,23 @@ function optionalText(max: number) {
     const trimmed = value.trim();
     return trimmed.length === 0 ? null : trimmed;
   }, z.string().max(max).nullable().optional());
+}
+
+export function optionalEmail() {
+  return z.preprocess((value) => {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== "string") return value;
+    if (HEADER_BREAK.test(value)) return value;
+    const normalised = value.trim().toLowerCase();
+    return normalised.length === 0 ? null : normalised;
+  }, z
+    .string()
+    .max(254, "Enter a valid email address")
+    .email("Enter a valid email address")
+    .refine((email) => !HEADER_BREAK.test(email), "Enter a valid email address")
+    .nullable()
+    .optional());
 }
 
 export const statusSchema = z.enum(["pending", "in_progress", "completed"]);
@@ -17,6 +36,7 @@ export const payIdStatusSchema = z.enum(["unpaid", "paid"]);
 
 export const createOrderSchema = z.object({
   customerName: z.string().trim().min(1, "Customer name is required").max(120),
+  customerEmail: optionalEmail(),
   customerPsid: optionalText(80),
   messengerThreadId: optionalText(160),
   itemSku: optionalText(80),
@@ -38,6 +58,7 @@ export const updateOrderSchema = z
     payIdStatus: payIdStatusSchema.optional(),
     notes: optionalText(2000),
     pickupNote: optionalText(500),
+    customerEmail: optionalEmail(),
   })
   .refine(
     (value) =>
@@ -45,7 +66,8 @@ export const updateOrderSchema = z
       value.paymentStatus !== undefined ||
       value.payIdStatus !== undefined ||
       value.notes !== undefined ||
-      value.pickupNote !== undefined,
+      value.pickupNote !== undefined ||
+      value.customerEmail !== undefined,
     { message: "Provide at least one field to update" },
   );
 
@@ -67,6 +89,7 @@ export const createDesignLinkSchema = z.object({
 
 export const submitDesignSchema = z.object({
   customerName: z.string().trim().min(1).max(120).optional(),
+  customerEmail: optionalEmail(),
   itemSku: z.string().trim().min(1).max(80),
   text: z.string().max(160),
   fontId: z.string().trim().min(1).max(80),
@@ -85,8 +108,14 @@ export const payIdUpdateSchema = z.object({
   paymentStatus: payIdStatusSchema,
 });
 
+export const sendOrderEmailSchema = z.object({
+  kind: z.enum(["confirmation", "invoice"]),
+  resend: z.boolean().optional(),
+});
+
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type UpdateOrderInput = z.infer<typeof updateOrderSchema>;
 export type CreateDesignLinkInput = z.infer<typeof createDesignLinkSchema>;
 export type SubmitDesignInput = z.infer<typeof submitDesignSchema>;
 export type PayIdUpdateInput = z.infer<typeof payIdUpdateSchema>;
+export type SendOrderEmailInput = z.infer<typeof sendOrderEmailSchema>;

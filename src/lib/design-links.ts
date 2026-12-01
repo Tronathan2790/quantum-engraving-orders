@@ -237,6 +237,7 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       designSpecs: built.specs,
       designPreviewPng: input.previewPng,
       engravingDetails: built.details,
+      customerEmail: input.customerEmail ?? null,
     });
 
     await tx.run("UPDATE design_links SET order_id = ? WHERE token = ?", [orderId, token]);
@@ -272,5 +273,14 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
     console.error("Designer webhook failed", error);
   }
 
-  return order;
+  try {
+    const { deliverOrderEmail } = await import("@/lib/email");
+    return await deliverOrderEmail(order.id, "confirmation", { mode: "auto" });
+  } catch (error) {
+    console.error("confirmation email failed", {
+      orderNumber: order.orderNumber,
+      error: error instanceof Error ? error.name : "error",
+    });
+    return order;
+  }
 }

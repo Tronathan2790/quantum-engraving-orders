@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2Icon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_PICKUP_NOTE } from "@/lib/config";
@@ -24,7 +25,7 @@ import {
   STATUS_LABEL,
   webhookLabel,
 } from "@/lib/format";
-import type { Order, PayIdStatus } from "@/lib/types";
+import type { EmailDeliveryStatus, Order, PayIdStatus } from "@/lib/types";
 
 export function OrderCard({
   order,
@@ -42,13 +43,20 @@ export function OrderCard({
   onUnauthorized: () => void;
 }) {
   const [pickupNote, setPickupNote] = useState(order.pickupNote ?? DEFAULT_PICKUP_NOTE);
-  const [saving, setSaving] = useState<"complete" | "retry" | "progress" | "paid" | null>(null);
+  const [emailDraft, setEmailDraft] = useState(order.customerEmail ?? "");
+  const [confirmKind, setConfirmKind] = useState<"confirmation" | "invoice" | null>(null);
+  const [saving, setSaving] = useState<"complete" | "retry" | "progress" | "paid" | "email" | "confirmation" | "invoice" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const reference = order.paymentReference || order.orderNumber;
   const active = order.status !== "completed";
   const messenger = order.customerPsid || order.messengerThreadId;
+  const emailDirty = emailDraft.trim().toLowerCase() !== (order.customerEmail ?? "");
+
+  useEffect(() => {
+    setEmailDraft(order.customerEmail ?? "");
+  }, [order.customerEmail]);
 
   async function patch(body: Record<string, unknown>, kind: NonNullable<typeof saving>) {
     setSaving(kind);
@@ -112,6 +120,61 @@ export function OrderCard({
       onBusy(false);
       setSaving(null);
     }
+  }
+
+  async function saveEmail() {
+    const next = emailDraft.trim().toLowerCase();
+    const updated = await patch({ customerEmail: next.length > 0 ? next : null }, "email");
+    if (updated) onChange(updated, "updated");
+  }
+
+  async function sendEmail(kind: "confirmation" | "invoice", resend: boolean) {
+    setSaving(kind);
+    setError(null);
+    onBusy(true);
+    try {
+      const response = await fetch(`/api/orders/${order.id}/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind, resend }),
+      });
+      const updated = await readOrder(response, onUnauthorized);
+      if (updated) onChange(updated, "updated");
+      setConfirmKind(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Email failed");
+    } finally {
+      onBusy(false);
+      setSaving(null);
+    }
+  }
+
+  function onConfirmationClick() {
+    if (!order.customerEmail || saving !== null || order.confirmationEmailStatus === "sending") return;
+    if (order.confirmationEmailStatus === "failed") {
+      void sendEmail("confirmation", order.confirmationEmailSentAt != null);
+      return;
+    }
+    if (order.confirmationEmailSentAt) {
+      setConfirmKind("confirmation");
+      return;
+    }
+    void sendEmail("confirmation", false);
+  }
+
+  function onInvoiceClick() {
+    if (!order.customerEmail || order.payIdStatus !== "paid" || saving !== null || order.invoiceEmailStatus === "sending") {
+      return;
+    }
+    if (order.invoiceEmailStatus === "failed") {
+      void sendEmail("invoice", order.invoiceEmailSentAt != null);
+      return;
+    }
+    if (order.invoiceEmailSentAt) {
+      setConfirmKind("invoice");
+      return;
+    }
+    void sendEmail("invoice", false);
   }
 
   async function retry() {
@@ -267,6 +330,78 @@ export function OrderCard({
           {order.paidAt ? <span>Paid {formatSydney(order.paidAt)}</span> : null}
         </div>
 
+        <section aria-label="Customer email" className="space-y-3 border-t border-border pt-4 pl-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-[14rem] flex-1 space-y-1.5">
+              <Label htmlFor={`email-${order.id}`}>Customer email</Label>
+              <Input
+                id={`email-${order.id}`}
+                type="email"
+                autoComplete="email"
+                value={emailDraft}
+                placeholder="Optional"
+                onChange={(event) => setEmailDraft(event.target.value)}
+                className="h-10"
+              />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10"
+              disabled={saving !== null || !emailDirty}
+              onClick={() => void saveEmail()}
+            >
+              {saving === "email" ? "Saving..." : "Save email"}
+            </Button>
+          </div>
+          {!order.customerEmail ? <p className="text-xs text-muted-foreground">No customer email</p> : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className={emailBadgeClass(order.confirmationEmailStatus)}>
+              {emailBadgeText("Confirmation", order.confirmationEmailStatus, order.confirmationEmailSentAt)}
+            </Badge>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 px-2 text-xs"
+              disabled={saving !== null || !order.customerEmail || order.confirmationEmailStatus === "sending"}
+              title={order.customerEmail ? undefined : "Add a customer email first"}
+              onClick={onConfirmationClick}
+            >
+              {confirmationActionLabel(order, saving === "confirmation")}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className={emailBadgeClass(order.invoiceEmailStatus)}>
+              {emailBadgeText("Receipt", order.invoiceEmailStatus, order.invoiceEmailSentAt)}
+            </Badge>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 px-2 text-xs"
+              disabled={
+                saving !== null ||
+                !order.customerEmail ||
+                order.payIdStatus !== "paid" ||
+                order.invoiceEmailStatus === "sending"
+              }
+              title={
+                !order.customerEmail
+                  ? "Add a customer email first"
+                  : order.payIdStatus !== "paid"
+                    ? "Mark the order paid before sending a receipt"
+                    : undefined
+              }
+              onClick={onInvoiceClick}
+            >
+              {invoiceActionLabel(order, saving === "invoice")}
+            </Button>
+          </div>
+          {order.lastEmailError &&
+          (order.confirmationEmailStatus === "failed" || order.invoiceEmailStatus === "failed") ? (
+            <p className="text-xs leading-5 text-destructive">{order.lastEmailError}</p>
+          ) : null}
+        </section>
+
         {active ? (
           <div className="space-y-3 border-t border-border pt-4 pl-2">
             <div className="space-y-1.5">
@@ -353,6 +488,39 @@ export function OrderCard({
           </p>
         ) : null}
       </div>
+      <Dialog
+        open={confirmKind !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmKind(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="font-display text-2xl">
+              {confirmKind === "invoice" ? "Resend receipt" : "Send confirmation again"}
+            </DialogTitle>
+            <DialogDescription>
+              {confirmKind === "invoice"
+                ? `Send the paid invoice / receipt again to ${order.customerEmail}?`
+                : `Send the order confirmation again to ${order.customerEmail}?`}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setConfirmKind(null)} disabled={saving !== null}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={saving !== null || confirmKind === null}
+              onClick={() => {
+                if (confirmKind) void sendEmail(confirmKind, true);
+              }}
+            >
+              {saving === "confirmation" || saving === "invoice" ? "Sending..." : "Send"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {order.designPreviewPng ? (
         <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
           <DialogContent className="sm:max-w-lg">
@@ -384,9 +552,43 @@ async function readOrder(
     onUnauthorized();
     return null;
   }
-  const data = (await response.json().catch(() => null)) as (Order & { error?: string }) | null;
+  const data = (await response.json().catch(() => null)) as
+    | (Order & { error?: string; fields?: Record<string, string[] | undefined> })
+    | null;
   if (!response.ok || !data || !("id" in data)) {
-    throw new Error(data?.error ?? "Update failed");
+    const firstField = data?.fields
+      ? Object.values(data.fields)
+          .flat()
+          .find((item) => typeof item === "string")
+      : undefined;
+    throw new Error(firstField ?? data?.error ?? "Update failed");
   }
   return data;
+}
+
+function emailBadgeText(label: string, status: EmailDeliveryStatus | null, sentAt: string | null): string {
+  if (status === "sent") return sentAt ? `${label} sent ${formatSydney(sentAt)}` : `${label} sent`;
+  if (status === "failed") return `${label} failed`;
+  if (status === "sending") return `Sending ${label.toLowerCase()}`;
+  return `${label} not sent`;
+}
+
+function emailBadgeClass(status: EmailDeliveryStatus | null): string {
+  if (status === "sent") return "h-6 border-good/40 bg-good/15 text-good";
+  if (status === "failed") return "h-6 border-destructive/40 bg-destructive/10 text-destructive";
+  return "h-6 border-border font-normal";
+}
+
+function confirmationActionLabel(order: Order, busy: boolean): string {
+  if (busy || order.confirmationEmailStatus === "sending") return "Sending...";
+  if (order.confirmationEmailStatus === "failed") return "Retry";
+  if (order.confirmationEmailSentAt) return "Send again";
+  return "Send Confirmation";
+}
+
+function invoiceActionLabel(order: Order, busy: boolean): string {
+  if (busy || order.invoiceEmailStatus === "sending") return "Sending...";
+  if (order.invoiceEmailStatus === "failed") return "Retry";
+  if (order.invoiceEmailSentAt) return "Resend Receipt";
+  return "Send Receipt";
 }

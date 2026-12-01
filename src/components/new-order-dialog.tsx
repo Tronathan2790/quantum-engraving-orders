@@ -18,6 +18,7 @@ import type { Order, PaymentStatus } from "@/lib/types";
 
 const emptyForm = {
   customerName: "",
+  customerEmail: "",
   itemName: "",
   itemSku: "",
   quantity: "1",
@@ -76,6 +77,7 @@ export function NewOrderDialog({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           customerName: form.customerName.trim(),
+          customerEmail: form.customerEmail.trim() ? form.customerEmail.trim() : null,
           itemName: form.itemName.trim(),
           itemSku: form.itemSku.trim() || null,
           quantity,
@@ -88,7 +90,7 @@ export function NewOrderDialog({
         }),
       });
       const data = (await response.json().catch(() => null)) as
-        | (Order & { error?: string })
+        | (Order & { error?: string; fields?: { customerEmail?: string[] } })
         | null;
       if (response.status === 401) {
         router.push("/login");
@@ -96,7 +98,7 @@ export function NewOrderDialog({
         return;
       }
       if (!response.ok || !data || !("id" in data)) {
-        setError(data?.error ?? "Couldn't save that order.");
+        setError(data?.fields?.customerEmail?.[0] ?? data?.error ?? "Couldn't save that order.");
         return;
       }
       setForm(emptyForm);
@@ -135,6 +137,20 @@ export function NewOrderDialog({
               required
             />
           </Field>
+          <Field label="Email (optional)" id="new-email">
+            <Input
+              id="new-email"
+              type="email"
+              autoComplete="email"
+              value={form.customerEmail}
+              onChange={(event) => update("customerEmail", event.target.value)}
+              className="h-10"
+              placeholder="Leave blank for walk-in or Messenger jobs"
+            />
+          </Field>
+          <p className="text-xs leading-5 text-muted-foreground">
+            Adding an email does not send a confirmation. Use Send Confirmation on the order card.
+          </p>
           <div className="grid gap-3 sm:grid-cols-[1fr_7rem]">
             <Field label="Item" id="new-item">
               <Input

@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>{{document_title}}</title>
+<!--
+  Quantum Engraving - Paid invoice / receipt email.
+  The heading is chosen at send time. Customer fields are HTML-escaped before insertion.
+-->
+<style type="text/css">
+  body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+  table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+  img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }
+  body { margin: 0; padding: 0; width: 100% !important; background-color: #140e0a; }
+  a { color: #a56b1e; }
+  a:hover { color: #8a5a18 !important; }
+  @media only screen and (max-width: 620px) {
+    .email-container { width: 100% !important; max-width: 100% !important; }
+    .px { padding-left: 20px !important; padding-right: 20px !important; }
+    .stack, .stack-td { display: block !important; width: 100% !important; max-width: 100% !important; }
+    .meta-right { padding-top: 16px !important; }
+    .items th, .items td { font-size: 12px !important; }
+    .num { white-space: nowrap !important; }
+  }
+  @media print {
+    body { background-color: #ffffff !important; }
+    .email-container { max-width: 100% !important; }
+  }
+</style>
+<!--[if mso]>
+<style type="text/css">
+  body, table, td, p, a, span, div { font-family: Arial, Helvetica, sans-serif !important; }
+</style>
+<![endif]-->
+</head>
+<body style="margin:0;padding:0;background-color:#140e0a;">
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">
+{{preheader}}
+</div>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background-color:#140e0a;">
+  <tr>
+    <td align="center" valign="top" style="padding:16px 8px;background-color:#140e0a;">
+      <!--[if mso]>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" align="center"><tr><td>
+      <![endif]-->
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" class="email-container" style="border-collapse:collapse;width:100%;max-width:600px;background-color:#ffffff;">
+
+        <!-- HEADER -->
+        <tr>
+          <td bgcolor="#140e0a" style="background-color:#140e0a;background:linear-gradient(180deg,#1c140f,#140e0a);padding:0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">
+              <tr>
+                <td class="px" style="padding:28px 32px 24px 32px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">
+                    <tr>
+                      <td valign="middle" width="84" style="width:84px;padding:0 16px 0 0;vertical-align:middle;">
+                        <img src="{{logo_url}}" width="72" height="72" alt="Quantum Engraving laser emblem" style="display:block;width:72px;height:72px;border:0;outline:none;text-decoration:none;">
+                      </td>
+                      <td valign="middle" style="vertical-align:middle;padding:0;">
+                        <p style="margin:0 0 4px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;font-weight:bold;letter-spacing:0.18em;text-transform:uppercase;color:#eccd8c;">
+                          MILDURA, VIC
+                        </p>
+                        <p style="margin:0 0 10px 0;padding:0;font-family:Georgia,'Times New Roman',Times,serif;font-size:22px;line-height:26px;font-weight:bold;color:#f6f1e7;">
+                          Quantum Engraving
+                        </p>
+                        <span style="display:inline-block;background-color:#2d7a4f;border:2px solid #e8a15a;padding:4px 14px;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:13px;font-weight:bold;letter-spacing:0.16em;text-transform:uppercase;color:#ffffff;white-space:nowrap;">
+                          PAID
+                        </span>
+                      </td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- BODY -->
+        <tr>
+          <td bgcolor="#ffffff" style="background-color:#ffffff;padding:0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">
+
+              <!-- Invoice header -->
+              <tr>
+                <td class="px" style="padding:32px 32px 8px 32px;">
+                  <p style="margin:0 0 6px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;font-weight:bold;letter-spacing:0.16em;text-transform:uppercase;color:#8a5a18;">
+                    {{invoice_title}}
+                  </p>
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;border-top:2px solid #140e0a;margin-top:0;">
+                    <tr>
+                      <td class="stack-td" valign="top" width="54%" style="width:54%;padding:16px 16px 8px 0;vertical-align:top;">
+                        <p style="margin:0 0 4px 0;padding:0;font-family:Georgia,'Times New Roman',Times,serif;font-size:18px;line-height:24px;font-weight:bold;color:#140e0a;">
+                          Quantum Engraving
+                        </p>
+                        <p style="margin:0 0 2px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#5c4e42;">
+                          Mildura, VIC, Australia
+                        </p>
+                        {{#if abn}}
+                        <p style="margin:0 0 2px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#5c4e42;">
+                          ABN: {{abn}}
+                        </p>
+                        {{/if}}
+                        <p style="margin:0 0 2px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#5c4e42;">
+                          <a href="mailto:{{email_address}}" style="color:#a56b1e;text-decoration:underline;">{{email_address}}</a>
+                        </p>
+                        <p style="margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#5c4e42;">
+                          {{phone_display}}
+                        </p>
+                      </td>
+                      <td class="stack-td meta-right" valign="top" style="padding:16px 0 8px 0;vertical-align:top;">
+                        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">
+                          <tr>
+                            <td style="padding:0 8px 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;color:#5c4e42;white-space:nowrap;">Invoice / Order</td>
+                            <td style="padding:0 0 6px 0;font-family:Consolas,Menlo,'Courier New',monospace;font-size:14px;line-height:18px;font-weight:bold;color:#140e0a;">{{order_ref}}</td>
+                          </tr>
+                          <tr>
+                            <td style="padding:0 8px 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;color:#5c4e42;">Date Paid</td>
+                            <td style="padding:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:18px;font-weight:bold;color:#140e0a;">{{date_paid}}</td>
+                          </tr>
+                          <tr>
+                            <td style="padding:0 8px 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;color:#5c4e42;">Payment Method</td>
+                            <td style="padding:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;font-weight:bold;color:#140e0a;">{{payment_method}}</td>
+                          </tr>
+                          <tr>
+                            <td style="padding:0 8px 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;color:#5c4e42;">Status</td>
+                            <td style="padding:0 0 6px 0;">
+                              <span style="display:inline-block;background-color:#2d7a4f;padding:3px 8px;font-family:Arial,Helvetica,sans-serif;font-size:10px;line-height:12px;font-weight:bold;letter-spacing:0.12em;text-transform:uppercase;color:#ffffff;">PAID</span>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td style="padding:0 8px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;color:#5c4e42;">Billed To</td>
+                            <td style="padding:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:18px;font-weight:bold;color:#140e0a;">{{billed_to}}</td>
+                          </tr>
+                        </table>
+                      </td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+
+              <!-- Line items -->
+              <tr>
+                <td class="px" style="padding:20px 32px 8px 32px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="items" style="border-collapse:collapse;border:1px solid #e8d9c4;">
+                    <tr>
+                      <th align="left" bgcolor="#140e0a" style="background-color:#140e0a;padding:10px 8px 10px 12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;font-weight:bold;letter-spacing:0.04em;text-transform:uppercase;color:#f6f1e7;text-align:left;">
+                        Item and Engraving Details
+                      </th>
+                      <th align="center" bgcolor="#140e0a" width="36" style="background-color:#140e0a;padding:10px 4px;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;font-weight:bold;letter-spacing:0.04em;text-transform:uppercase;color:#f6f1e7;text-align:center;width:36px;">
+                        Qty
+                      </th>
+                      <th align="right" bgcolor="#140e0a" width="72" style="background-color:#140e0a;padding:10px 6px;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;font-weight:bold;letter-spacing:0.04em;text-transform:uppercase;color:#f6f1e7;text-align:right;width:72px;">
+                        Unit Price
+                      </th>
+                      <th align="right" bgcolor="#140e0a" width="72" style="background-color:#140e0a;padding:10px 12px 10px 6px;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;font-weight:bold;letter-spacing:0.04em;text-transform:uppercase;color:#f6f1e7;text-align:right;width:72px;">
+                        Total
+                      </th>
+                    </tr>
+                    <tr>
+                      <td valign="top" style="padding:14px 8px 14px 12px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#140e0a;background-color:#ffffff;">
+                        <strong>{{item_name}}</strong>{{#if summary}}<br>
+                        <span style="font-size:12px;line-height:18px;color:#5c4e42;">{{summary}}</span>{{/if}}
+                      </td>
+                      <td valign="top" align="center" class="num" style="padding:14px 6px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#140e0a;text-align:center;background-color:#ffffff;">
+                        {{qty}}
+                      </td>
+                      <td valign="top" align="right" class="num" style="padding:14px 8px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#140e0a;text-align:right;background-color:#ffffff;">
+                        {{unit_price}}
+                      </td>
+                      <td valign="top" align="right" class="num" style="padding:14px 12px 14px 8px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#140e0a;text-align:right;background-color:#ffffff;">
+                        {{line_total}}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td colspan="3" align="right" style="padding:10px 8px 4px 12px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;color:#5c4e42;text-align:right;background-color:#faf7f2;">Subtotal</td>
+                      <td align="right" style="padding:10px 12px 4px 8px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;color:#140e0a;text-align:right;background-color:#faf7f2;white-space:nowrap;">{{subtotal}}</td>
+                    </tr>
+                    <tr>
+                      <td colspan="3" align="right" style="padding:6px 8px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:18px;font-weight:bold;color:#140e0a;text-align:right;background-color:#faf7f2;white-space:nowrap;">Total Paid (AUD)</td>
+                      <td align="right" style="padding:6px 12px 6px 8px;font-family:Georgia,'Times New Roman',Times,serif;font-size:18px;line-height:22px;font-weight:bold;color:#140e0a;text-align:right;background-color:#faf7f2;white-space:nowrap;">{{total_paid}}</td>
+                    </tr>
+                    <tr>
+                      <td colspan="3" align="right" style="padding:4px 8px 10px 12px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;color:#5c4e42;text-align:right;background-color:#faf7f2;white-space:nowrap;">Balance Due (AUD)</td>
+                      <td align="right" style="padding:4px 12px 10px 8px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;font-weight:bold;color:#2d7a4f;text-align:right;background-color:#faf7f2;white-space:nowrap;">{{balance_due}}</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+
+              <!-- Next step -->
+              <tr>
+                <td class="px" style="padding:24px 32px 8px 32px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;background-color:#eef6f0;border-left:4px solid #2d7a4f;">
+                    <tr>
+                      <td style="padding:16px 18px;">
+                        <p style="margin:0 0 6px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;font-weight:bold;letter-spacing:0.14em;text-transform:uppercase;color:#2d7a4f;">
+                          Next step
+                        </p>
+                        <p style="margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#211912;">
+                          Your order is now in the workshop queue - we will message or email you as soon as it is ready for pickup in Mildura (usually same-day turnaround).
+                        </p>
+                      </td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+
+              <tr>
+                <td class="px" style="padding:20px 32px 36px 32px;">
+                  <p style="margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#5c4e42;">
+                    Thank you, {{customer_first_name}}. We look forward to seeing you for pickup in Mildura.
+                  </p>
+                </td>
+              </tr>
+
+            </table>
+          </td>
+        </tr>
+
+        <!-- FOOTER -->
+        <tr>
+          <td bgcolor="#140e0a" style="background-color:#140e0a;padding:0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">
+              <tr>
+                <td class="px" style="padding:24px 32px 8px 32px;">
+                  <p style="margin:0 0 4px 0;padding:0;font-family:Georgia,'Times New Roman',Times,serif;font-size:16px;line-height:22px;font-weight:bold;color:#eccd8c;">
+                    Quantum Engraving
+                  </p>
+                  <p style="margin:0 0 14px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#b6a996;">
+                    Local custom laser engraving &nbsp;|&nbsp; Mildura, VIC
+                  </p>
+                  <p style="margin:0 0 4px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#eccd8c;">
+                    <a href="mailto:{{email_address}}" style="color:#f2af48;text-decoration:underline;">{{email_address}}</a>
+                  </p>
+                  <p style="margin:0 0 4px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#f6f1e7;">
+                    {{phone_display}}
+                  </p>
+                  <p style="margin:0 0 4px 0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#eccd8c;">
+                    <a href="{{website_url}}" style="color:#f2af48;text-decoration:underline;">{{website_url}}</a>
+                  </p>
+                  <p style="margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#eccd8c;">
+                    <a href="{{facebook_url}}" style="color:#f2af48;text-decoration:underline;">{{facebook_label}}</a>
+                  </p>
+                </td>
+              </tr>
+              <tr>
+                <td class="px" style="padding:16px 32px 28px 32px;">
+                  <p style="margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:16px;color:#8a7a6a;">
+                    {{legal_line}}
+                  </p>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+      </table>
+      <!--[if mso]></td></tr></table><![endif]-->
+    </td>
+  </tr>
+</table>
+</body>
+</html>

@@ -44,6 +44,7 @@ export function DesignStudio({
   const [quantity, setQuantity] = useState(1);
   const [note, setNote] = useState("");
   const [name, setName] = useState(customerName);
+  const [email, setEmail] = useState("");
   const [guides, setGuides] = useState(true);
   const [textLayer, setTextLayer] = useState<LayerBox>(seeded.text);
   const [motifLayer, setMotifLayer] = useState<LayerBox>(seeded.motif);
@@ -111,6 +112,7 @@ export function DesignStudio({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           customerName: name.trim() || customerName,
+          customerEmail: email.trim() ? email.trim() : null,
           itemSku: blank.sku,
           text,
           fontId,
@@ -126,7 +128,7 @@ export function DesignStudio({
         }),
       });
       const body = (await response.json().catch(() => null)) as
-        | { order?: Order; error?: string; state?: string }
+        | { order?: Order; error?: string; state?: string; fields?: { customerEmail?: string[] } }
         | null;
       if (response.status === 409 && body?.order) {
         onOrdered(body.order);
@@ -137,7 +139,7 @@ export function DesignStudio({
         return;
       }
       if (!response.ok || !body?.order) {
-        throw new Error(body?.error ?? "The order did not go through. Try again.");
+        throw new Error(body?.fields?.customerEmail?.[0] ?? body?.error ?? "The order did not go through. Try again.");
       }
       onOrdered(body.order);
     } catch (cause) {
@@ -379,7 +381,24 @@ export function DesignStudio({
             className="mt-1.5 h-11 w-full rounded-xl border border-[#eccd8c]/25 bg-[#211912] px-3 outline-none focus:border-[#f2af48]"
           />
         </label>
-        <div>
+        <label className="text-sm font-medium" htmlFor="design-email">
+          Email (for PayID details and your receipt)
+          <input
+            id="design-email"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            value={email}
+            maxLength={254}
+            onChange={(event) => setEmail(event.target.value)}
+            className="mt-1.5 h-11 w-full rounded-xl border border-[#eccd8c]/25 bg-[#211912] px-3 outline-none focus:border-[#f2af48]"
+          />
+        </label>
+      </div>
+      <p className="mt-1.5 text-xs leading-5 text-[#eccd8c]">
+        Optional. Messenger or pickup-only customers can leave this blank.
+      </p>
+      <div className="mt-3 max-w-[11rem]">
           <p className="text-sm font-medium">Quantity</p>
           <div className="mt-1.5 flex h-11 items-center justify-between rounded-xl border border-[#eccd8c]/25 bg-[#211912] px-2">
             <button type="button" className="h-8 w-8 rounded-lg text-lg" aria-label="Decrease quantity" onClick={() => setQuantity((value) => Math.max(1, value - 1))}>
@@ -390,7 +409,6 @@ export function DesignStudio({
               +
             </button>
           </div>
-        </div>
       </div>
 
       <label className="mt-3 block text-sm font-medium" htmlFor="design-note">

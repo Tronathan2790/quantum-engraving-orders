@@ -14,6 +14,10 @@ function isPublicPath(pathname: string): boolean {
   if (pathname === "/api/webhooks/messenger" || pathname.startsWith("/api/webhooks/messenger/")) {
     return true;
   }
+  // Tokenised engraving previews and the static email emblem are loaded by
+  // mail clients. /api/orders stays behind the workshop login.
+  if (pathname === "/api/email/preview" || pathname.startsWith("/api/email/preview/")) return true;
+  if (pathname === "/email" || pathname.startsWith("/email/")) return true;
   return false;
 }
 

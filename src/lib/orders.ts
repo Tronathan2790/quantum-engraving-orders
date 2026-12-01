@@ -1,7 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { getDb, type Sql } from "@/lib/db";
-import type { DesignSpecs, Order, OrderRow, OrderStatus, PayIdStatus, PaymentStatus } from "@/lib/types";
+import type {
+  DesignSpecs,
+  EmailDeliveryStatus,
+  Order,
+  OrderRow,
+  OrderStatus,
+  PayIdStatus,
+  PaymentStatus,
+} from "@/lib/types";
 import type { CreateOrderInput, UpdateOrderInput } from "@/lib/validation";
 import { deliverCompletionWebhook } from "@/lib/webhook";
 
@@ -30,6 +38,11 @@ function asIso(value: unknown): string | null {
   return text;
 }
 
+function emailStatus(value: unknown): EmailDeliveryStatus | null {
+  if (value === "sending" || value === "sent" || value === "failed" || value === "skipped") return value;
+  return null;
+}
+
 function parseDesignSpecs(value: unknown): DesignSpecs | null {
   if (value == null) return null;
   let parsed: unknown = value;
@@ -52,6 +65,7 @@ function mapOrder(row: OrderRow): Order {
     id: String(row.id),
     orderNumber: String(row.order_number),
     customerName: String(row.customer_name),
+    customerEmail: row.customer_email == null ? null : String(row.customer_email),
     customerPsid: row.customer_psid == null ? null : String(row.customer_psid),
     messengerThreadId: row.messenger_thread_id == null ? null : String(row.messenger_thread_id),
     itemSku: row.item_sku == null ? null : String(row.item_sku),
@@ -67,7 +81,13 @@ function mapOrder(row: OrderRow): Order {
     paidAt: asIso(row.paid_at),
     designSpecs: parseDesignSpecs(row.design_specs),
     designPreviewPng: row.design_preview_png == null ? null : String(row.design_preview_png),
+    previewPublicToken: row.preview_public_token == null ? null : String(row.preview_public_token),
     engravingDetails: row.engraving_details == null ? null : String(row.engraving_details),
+    confirmationEmailStatus: emailStatus(row.confirmation_email_status),
+    confirmationEmailSentAt: asIso(row.confirmation_email_sent_at),
+    invoiceEmailStatus: emailStatus(row.invoice_email_status),
+    invoiceEmailSentAt: asIso(row.invoice_email_sent_at),
+    lastEmailError: row.last_email_error == null ? null : String(row.last_email_error),
     status: row.status,
     pickupNote: row.pickup_note == null ? null : String(row.pickup_note),
     webhookStatus: row.webhook_status == null ? null : row.webhook_status,
@@ -104,11 +124,13 @@ type InsertOrderFields = {
   designSpecs: DesignSpecs | null;
   designPreviewPng: string | null;
   engravingDetails: string | null;
+  customerEmail: string | null;
 };
 
 export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<string> {
   const id = randomUUID();
   const now = new Date().toISOString();
+  const previewPublicToken = fields.designPreviewPng ? randomBytes(32).toString("hex") : null;
   const counter = await tx.get<{ value: number | string }>(
     "UPDATE counters SET value = value + 1 WHERE name = ? RETURNING value",
     ["order_number"],
@@ -123,14 +145,16 @@ export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<s
       payment_status, status, pickup_note, webhook_status, webhook_error,
       created_at, updated_at, completed_at,
       payment_reference, payid_status, amount_due_cents, paid_at,
-      design_specs, design_preview_png, engraving_details
+      design_specs, design_preview_png, engraving_details,
+      customer_email, preview_public_token
     ) VALUES (
       ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, 'pending', NULL, NULL, NULL,
       ?, ?, NULL,
       ?, ?, ?, ?,
-      ?, ?, ?
+      ?, ?, ?,
+      ?, ?
     )`,
     [
       id,
@@ -154,6 +178,8 @@ export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<s
       fields.designSpecs ? JSON.stringify(fields.designSpecs) : null,
       fields.designPreviewPng,
       fields.engravingDetails,
+      fields.customerEmail,
+      previewPublicToken,
     ],
   );
   return id;
@@ -193,6 +219,7 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       designSpecs: null,
       designPreviewPng: null,
       engravingDetails: null,
+      customerEmail: input.customerEmail ?? null,
     });
   });
 
@@ -219,6 +246,9 @@ export async function updateOrder(id: string, patch: UpdateOrderInput): Promise<
   if (!existing) throw new OrderNotFoundError();
 
   const now = new Date().toISOString();
+  const requestsPaid =
+    patch.payIdStatus === "paid" ||
+    (patch.payIdStatus === undefined && patch.paymentStatus === "paid_upfront");
   const nextStatus = patch.status ?? existing.status;
   const becomingComplete = nextStatus === "completed" && existing.status !== "completed";
   const leavingComplete = existing.status === "completed" && nextStatus !== "completed";
@@ -250,6 +280,7 @@ export async function updateOrder(id: string, patch: UpdateOrderInput): Promise<
   }
   if (patch.notes !== undefined) set("notes", patch.notes);
   if (patch.pickupNote !== undefined) set("pickup_note", patch.pickupNote);
+  if (patch.customerEmail !== undefined) set("customer_email", patch.customerEmail);
   if (becomingComplete) set("completed_at", now);
   if (leavingComplete) {
     set("completed_at", null);
@@ -262,8 +293,19 @@ export async function updateOrder(id: string, patch: UpdateOrderInput): Promise<
   await db.run(`UPDATE orders SET ${sets.join(", ")} WHERE id = ?`, params);
   const updated = await findOrder(db, id);
   if (!updated) throw new OrderNotFoundError();
-  if (!becomingComplete) return updated;
-  return saveWebhook(db, id, updated);
+  let result = becomingComplete ? await saveWebhook(db, id, updated) : updated;
+  if (requestsPaid) {
+    try {
+      const { deliverOrderEmail } = await import("@/lib/email");
+      result = await deliverOrderEmail(id, "invoice", { mode: "auto" });
+    } catch (error) {
+      console.error("invoice email failed", {
+        orderNumber: result.orderNumber,
+        error: error instanceof Error ? error.name : "error",
+      });
+    }
+  }
+  return result;
 }
 
 export async function setPayIdStatus(id: string, payIdStatus: PayIdStatus): Promise<Order> {
