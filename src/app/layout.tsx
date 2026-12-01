@@ -16,10 +16,10 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "Quantum Engraving · Orders",
+  title: "Quantum Engraving | Laser Engraving in Mildura, VIC",
   description:
-    "Live order bench for Quantum Engraving in Mildura. Track Messenger jobs, payment, and pickup.",
-  robots: { index: false, follow: false },
+    "Precision custom laser engraving in Mildura, VIC 3500, Australia. Custom gifts, homewares, drinkware, and local business engraving with transparent AUD pricing and local pickup.",
+  robots: { index: true, follow: true },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

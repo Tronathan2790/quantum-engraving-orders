@@ -10,7 +10,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open [http://127.0.0.1:43123](http://127.0.0.1:43123) and sign in with `DASHBOARD_PASSWORD`.
+Open [http://127.0.0.1:43123](http://127.0.0.1:43123) for the public storefront. The workshop order tracker is at [http://127.0.0.1:43123/admin](http://127.0.0.1:43123/admin). Sign in with `DASHBOARD_PASSWORD`.
 
 ```bash
 npm test
@@ -34,6 +34,8 @@ Local orders are stored in `data/orders.db` (SQLite, via Node's built-in `node:s
 `priceAud` is the job total in Australian dollars, not a unit price.
 
 ## Dashboard
+
+The authenticated order tracker lives at `/admin`.
 
 - **Pending Orders**, **Completed Today** (Australia/Sydney), and **Total Revenue (AUD)** for jobs marked Paid Upfront.
 - Tabs: Active (pending and in progress), Completed, All. The list refreshes every few seconds.

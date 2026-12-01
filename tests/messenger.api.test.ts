@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 import { GET, POST } from "@/app/api/webhooks/messenger/route";
+import { createSessionToken, SESSION_COOKIE } from "@/lib/auth";
 import { proxy } from "@/proxy";
 import { webhookSignatureHeader } from "@/lib/webhook";
 
@@ -315,20 +316,54 @@ describe("messenger webhook", () => {
     expect(errorSpy).toHaveBeenCalled();
   });
 
-  it("lets the privacy page and messenger webhook through without a session", () => {
+  it("serves the storefront publicly and keeps the workshop behind /admin", () => {
+    const home = proxy(new NextRequest("http://localhost/"));
+    expect(home.status).toBe(200);
+    expect(home.headers.get("location")).toBeNull();
+
     const privacy = proxy(new NextRequest("http://localhost/privacy"));
     expect(privacy.status).toBe(200);
     expect(privacy.headers.get("location")).toBeNull();
 
+    const design = proxy(new NextRequest("http://localhost/design/one-time-token"));
+    expect(design.status).toBe(200);
+    expect(design.headers.get("location")).toBeNull();
+
+    const designApi = proxy(new NextRequest("http://localhost/api/design/one-time-token"));
+    expect(designApi.status).toBe(200);
+    expect(designApi.headers.get("location")).toBeNull();
+
     const webhook = proxy(new NextRequest("http://localhost/api/webhooks/messenger"));
+    expect(webhook.status).toBe(200);
     expect(webhook.headers.get("location")).toBeNull();
 
-    const home = proxy(new NextRequest("http://localhost/"));
-    expect(home.status).toBe(307);
-    expect(home.headers.get("location")).toBe("http://localhost/login");
+    const admin = proxy(new NextRequest("http://localhost/admin"));
+    expect(admin.status).toBe(307);
+    expect(admin.headers.get("location")).toBe("http://localhost/login");
 
-    const design = proxy(new NextRequest("http://localhost/design/one-time-token"));
-    expect(design.headers.get("location")).toBeNull();
+    const adminNested = proxy(new NextRequest("http://localhost/admin/settings"));
+    expect(adminNested.status).toBe(307);
+    expect(adminNested.headers.get("location")).toBe("http://localhost/login");
+
+    const ordersApi = proxy(new NextRequest("http://localhost/api/orders"));
+    expect(ordersApi.status).toBe(307);
+    expect(ordersApi.headers.get("location")).toBe("http://localhost/login");
+
+    const authedAdmin = proxy(
+      new NextRequest("http://localhost/admin", {
+        headers: { cookie: `${SESSION_COOKIE}=${createSessionToken()}` },
+      }),
+    );
+    expect(authedAdmin.status).toBe(200);
+    expect(authedAdmin.headers.get("location")).toBeNull();
+
+    const authedLogin = proxy(
+      new NextRequest("http://localhost/login", {
+        headers: { cookie: `${SESSION_COOKIE}=${createSessionToken()}` },
+      }),
+    );
+    expect(authedLogin.status).toBe(307);
+    expect(authedLogin.headers.get("location")).toBe("http://localhost/admin");
   });
 
   it("keeps the privacy policy in ASCII and states how customer data is handled", () => {
@@ -350,5 +385,50 @@ describe("messenger webhook", () => {
     expect(source).toContain("never sold to third parties");
     expect(source).toContain("request data deletion at any time by messaging the Quantum-Engraving Mildura");
     expect(source).toContain("Facebook Page");
+    expect(source).toContain("Mildura, VIC 3500, Australia");
+    expect(source).toContain("quantum.engravings@gmail.com");
+    expect(source).toContain("mailto:quantum.engravings@gmail.com");
+    expect(source).toContain("0466 716 023");
+    expect(source).toContain("tel:+61466716023");
+  });
+
+  it("publishes an ASCII storefront with the Mildura business details", () => {
+    const source = readFileSync(resolve("src/app/page.tsx"), "utf8");
+    expect([...source].some((char) => char.charCodeAt(0) > 127)).toBe(false);
+    expect(source).toContain("Precision Custom Laser Engraving in Mildura, VIC");
+    expect(source).toContain("xTool M2 Ultra");
+    expect(source).toContain("usually same-day turnaround with local Mildura pickup");
+    expect(source).toContain("Message Us on Facebook");
+    expect(source).toContain("https://m.me/1191214420747962");
+    expect(source).toContain("View Pricing");
+    expect(source).toContain('href="#pricing"');
+    expect(source).toContain("Engraved Wine Glass (Halo 300 ml)");
+    expect(source).toContain("$19 AUD");
+    expect(source).toContain("Engraved Bamboo Chopping Board (44 x 28 cm large)");
+    expect(source).toContain("Engraved Insulated Tumbler (Marquee 1.2 L)");
+    expect(source).toContain("$49 AUD");
+    expect(source).toContain("Engraved Timber Coaster (100 x 100 mm)");
+    expect(source).toContain("$15 AUD");
+    expect(source).toContain("Custom Bottle Opener & Bring-Your-Own Items");
+    expect(source).toContain("Custom Quote");
+    expect(source).toContain('id="how-it-works"');
+    expect(source).toContain('id="contact"');
+    expect(source).toContain("Message Quantum-Engraving Mildura on Facebook");
+    expect(source).toContain("interactive designer link");
+    expect(source).toContain("PayID");
+    expect(source).toContain("quantum.engravings@gmail.com");
+    expect(source).toContain("mailto:quantum.engravings@gmail.com");
+    expect(source).toContain("0466 716 023");
+    expect(source).toContain("tel:+61466716023");
+    expect(source).toContain("Mildura, VIC 3500, Australia");
+    expect(source).toContain("https://www.facebook.com/1191214420747962");
+    expect(source).toContain("Quantum-Engraving Mildura");
+    expect(source).toContain("Workshop Login");
+    expect(source).toContain('href="/admin"');
+    expect(source).toContain('href="/privacy"');
+    expect(source).toContain("Workshop Admin");
+    expect(source).toContain("Quantum Engraving - Mildura, VIC 3500, Australia");
+    expect(source).toContain("Services & Pricing");
+    expect(source).toContain("How It Works");
   });
 });

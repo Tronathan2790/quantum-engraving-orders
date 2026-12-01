@@ -60,7 +60,7 @@ export async function POST(request: Request) {
   }
 
   if (formPost) {
-    return withSession(NextResponse.redirect(new URL("/", request.url), 303));
+    return withSession(NextResponse.redirect(new URL("/admin", request.url), 303));
   }
 
   return withSession(

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { Mark } from "@/components/brand";
 
@@ -32,7 +33,14 @@ export default function PrivacyPage() {
           <p className="text-[11px] font-medium tracking-[0.22em] text-brass uppercase">
             Mildura, VIC, Australia
           </p>
-          <p className="font-display text-3xl leading-none sm:text-4xl">Quantum Engraving</p>
+          <Link href="/" className="font-display text-3xl leading-none sm:text-4xl">
+            Quantum Engraving
+          </Link>
+          <p className="mt-2 text-sm">
+            <Link href="/" className="text-brass underline-offset-4 hover:underline">
+              Back to the storefront
+            </Link>
+          </p>
         </div>
       </header>
 
@@ -75,6 +83,22 @@ export default function PrivacyPage() {
         <p className="mt-3 text-sm leading-6 text-muted-foreground">
           You can request data deletion at any time by messaging the Quantum-Engraving Mildura
           Facebook Page.
+        </p>
+
+        <h2 className="mt-8 font-display text-2xl">Contact</h2>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+          Quantum Engraving is in Mildura, VIC 3500, Australia. For privacy questions, email{" "}
+          <a
+            href="mailto:quantum.engravings@gmail.com"
+            className="text-brass underline-offset-4 hover:underline"
+          >
+            quantum.engravings@gmail.com
+          </a>{" "}
+          or call{" "}
+          <a href="tel:+61466716023" className="text-brass underline-offset-4 hover:underline">
+            0466 716 023
+          </a>
+          .
         </p>
 
         <p className="mt-8 border-t border-border pt-5 text-xs tracking-[0.16em] text-brass uppercase">

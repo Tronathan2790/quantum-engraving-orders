@@ -56,7 +56,7 @@ export function LoginForm({ loginError = false }: { loginError?: boolean }) {
         setError(body?.error ?? "Couldn't sign in.");
         return;
       }
-      router.push("/");
+      router.push("/admin");
       router.refresh();
     } catch {
       setError("Couldn't reach the bench. Check your connection and try again.");
@@ -110,9 +110,14 @@ export function LoginForm({ loginError = false }: { loginError?: boolean }) {
             </p>
           ) : null}
           <Button type="submit" className="h-11 w-full text-base" disabled={submitting}>
-            {submitting ? "Opening the bench…" : "Open the bench"}
+            {submitting ? "Opening the bench..." : "Open the bench"}
           </Button>
         </form>
+        <p className="mt-5 text-center text-sm">
+          <a href="/" className="text-brass underline-offset-4 hover:underline">
+            Back to Quantum Engraving
+          </a>
+        </p>
       </div>
     </main>
   );

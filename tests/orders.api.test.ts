@@ -157,7 +157,7 @@ describe("orders API", () => {
     );
     expect(response.status).toBe(303);
     const location = response.headers.get("location") ?? "";
-    expect(location.endsWith("/")).toBe(true);
+    expect(new URL(location).pathname).toBe("/admin");
     expect(location).not.toContain("password");
     expect(response.headers.get("set-cookie")).toContain("qe_session=");
 
