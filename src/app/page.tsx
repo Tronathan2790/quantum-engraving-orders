@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
+import { connection } from "next/server";
 
 import { Mark } from "@/components/brand";
+import { publishedGalleryItems } from "@/lib/gallery";
+import { googleReviewUrl } from "@/lib/reviews";
 
 export const metadata: Metadata = {
   title: "Precision Custom Laser Engraving in Mildura, VIC | Quantum Engraving",
   description:
-    "Quantum Engraving in Mildura, VIC 3500, Australia engraves custom gifts, homewares, drinkware, and local business items on an xTool M2 Ultra. Transparent AUD pricing, PayID, and local pickup.",
+    "Quantum Engraving in Mildura, VIC 3500, Australia engraves custom gifts, homewares, drinkware, and local business items on an xTool M2 20W. Transparent AUD pricing, PayID, and local pickup.",
   robots: { index: true, follow: true },
   openGraph: {
     title: "Precision Custom Laser Engraving in Mildura, VIC",
@@ -49,18 +53,18 @@ const products = [
 const steps = [
   {
     number: "1",
-    title: "Message Quantum-Engraving Mildura on Facebook",
-    body: "Tell us the item, the wording, and when you would like to collect it in Mildura.",
+    title: "Start a design on the website",
+    body: "Open the designer, pick a blank (or your own item), and place your text and artwork. Prefer to chat first? Message us on Facebook.",
   },
   {
     number: "2",
-    title: "Preview and position your custom text/artwork with our interactive designer link",
-    body: "We send a private designer link so you can place your text and artwork on the item before we engrave it.",
+    title: "Preview and confirm your layout",
+    body: "Check the live preview, send the order, and we will reply with your PayID reference.",
   },
   {
     number: "3",
-    title: "Pay upfront via PayID and collect locally in Mildura, usually same day",
-    body: "After you confirm the design, pay by PayID and pick up from our Mildura workshop. Most jobs are ready the same day.",
+    title: "Pay by PayID and collect in Mildura, usually same day",
+    body: "PayID 0466 716 023, reference QE-xxxx. Engraving begins once payment is received. Pickup in Mildura, VIC.",
   },
 ] as const;
 
@@ -87,6 +91,9 @@ const businessJsonLd = {
 
 const linkClass =
   "text-sm text-[#f4efe6] transition hover:text-[#f2af48] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f2af48]";
+
+const designButtonClass =
+  "inline-flex h-12 min-h-12 items-center justify-center rounded-full bg-[#f2af48] px-6 text-base font-bold text-[#140e0a] transition hover:bg-[#eccd8c] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2af48]";
 
 export default function HomePage() {
   return (
@@ -117,6 +124,9 @@ export default function HomePage() {
             <a href="#pricing" className={linkClass}>
               Services & Pricing
             </a>
+            <a href="#gallery" className={linkClass}>
+              Our work
+            </a>
             <a href="#how-it-works" className={linkClass}>
               How It Works
             </a>
@@ -125,6 +135,12 @@ export default function HomePage() {
             </a>
             <Link href="/privacy" className={linkClass}>
               Privacy Policy
+            </Link>
+            <Link
+              href="/design"
+              className="hidden h-9 min-h-9 items-center justify-center rounded-full bg-[#f2af48] px-4 text-sm font-bold text-[#140e0a] transition hover:bg-[#eccd8c] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2af48] lg:inline-flex"
+            >
+              Design here
             </Link>
             <Link
               href="/admin"
@@ -136,7 +152,7 @@ export default function HomePage() {
         </div>
       </header>
 
-      <main id="content" className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col px-4">
+      <main id="content" className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pb-24 lg:pb-0">
         <section className="grid gap-10 py-14 sm:py-20 lg:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.8fr)] lg:items-end">
           <div>
             <p className="text-[11px] font-medium tracking-[0.22em] text-[#eccd8c] uppercase">
@@ -146,16 +162,13 @@ export default function HomePage() {
               Precision Custom Laser Engraving in Mildura, VIC
             </h1>
             <p className="mt-5 max-w-2xl text-base leading-7 text-[#e7d7c3] sm:text-lg">
-              Custom gifts, homewares, drinkware, and local business engraving crafted on our xTool M2 Ultra,
+              Custom gifts, homewares, drinkware, and local business engraving crafted on our xTool M2 20W,
               usually same-day turnaround with local Mildura pickup.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <a
-                href="https://m.me/1191214420747962"
-                className="inline-flex h-12 items-center justify-center rounded-full bg-[#f2af48] px-6 text-base font-semibold text-[#211912] transition hover:bg-[#eccd8c] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2af48]"
-              >
-                Message Us on Facebook
-              </a>
+              <Link href="/design" className={designButtonClass}>
+                Design here
+              </Link>
               <a
                 href="#pricing"
                 className="inline-flex h-12 items-center justify-center rounded-full border border-[#eccd8c]/45 px-6 text-base font-medium text-[#eccd8c] transition hover:border-[#f2af48] hover:text-[#f2af48] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2af48]"
@@ -163,13 +176,22 @@ export default function HomePage() {
                 View Pricing
               </a>
             </div>
+            <p className="mt-4 text-sm text-[#e7d7c3]">
+              Prefer to chat first?{" "}
+              <a
+                href="https://m.me/1191214420747962"
+                className="font-medium text-[#f2af48] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2af48]"
+              >
+                Message us on Facebook
+              </a>
+            </p>
           </div>
           <aside className="rounded-3xl border border-[#eccd8c]/20 bg-[#211912] p-6 shadow-[0_30px_80px_-40px_rgba(0,0,0,0.85)]">
             <p className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Workshop</p>
             <dl className="mt-4 space-y-4 text-sm leading-6">
               <div>
                 <dt className="text-[#cbb89a]">Machine</dt>
-                <dd className="text-base text-[#f4efe6]">xTool M2 Ultra</dd>
+                <dd className="text-base text-[#f4efe6]">xTool M2 20W</dd>
               </div>
               <div>
                 <dt className="text-[#cbb89a]">Turnaround</dt>
@@ -210,6 +232,10 @@ export default function HomePage() {
             ))}
           </ul>
         </section>
+
+        <Suspense fallback={<section className="scroll-mt-24 border-t border-[#eccd8c]/15 py-14" />}>
+          <WorkshopGallery />
+        </Suspense>
 
         <section id="how-it-works" className="scroll-mt-24 border-t border-[#eccd8c]/15 py-14 sm:py-16">
           <div className="max-w-2xl">
@@ -307,7 +333,83 @@ export default function HomePage() {
           </nav>
         </div>
       </footer>
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#eccd8c]/15 bg-[#140e0a]/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
+        <Link href="/design" className={`${designButtonClass} w-full`}>
+          Design here
+        </Link>
+      </div>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(businessJsonLd) }} />
     </div>
+  );
+}
+
+async function WorkshopGallery() {
+  await connection();
+  const gallery = publishedGalleryItems();
+  const googleReview = googleReviewUrl();
+  return (
+    <section id="gallery" className="scroll-mt-24 border-t border-[#eccd8c]/15 py-14 sm:py-16">
+      <div className="max-w-2xl">
+        <p className="text-[11px] font-medium tracking-[0.22em] text-[#eccd8c] uppercase">Made in Mildura</p>
+        <h2 className="mt-3 font-display text-3xl leading-tight text-balance sm:text-5xl">
+          Recent work from our Mildura workshop
+        </h2>
+        <p className="mt-4 text-base leading-7 text-[#e7d7c3]">
+          A few recently collected pieces from the workshop. Every job is engraved to order.
+        </p>
+      </div>
+      {gallery.length > 0 ? (
+        <ul className="mt-8 grid grid-cols-2 gap-4 lg:grid-cols-3">
+          {gallery.map((item) => (
+            <li key={item.id} className="overflow-hidden rounded-3xl border border-[#eccd8c]/20 bg-[#211912]">
+              {/* Real workshop photos are served from /public/gallery. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={item.image} alt={item.alt} className="aspect-[4/3] w-full object-cover" />
+              <div className="p-4">
+                <p className="inline-flex rounded-full bg-[#2f2721] px-2 py-1 text-[10px] font-medium tracking-[0.14em] text-[#eccd8c] uppercase">
+                  {item.itemType}
+                </p>
+                <p className="mt-2 text-sm text-[#f4efe6]">{item.caption}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="mt-8 rounded-3xl border border-dashed border-[#eccd8c]/30 px-6 py-10 text-[#b6a996]">
+          <h3 className="font-display text-2xl text-[#f4efe6]">Workshop photos coming soon</h3>
+          <p className="mt-3 max-w-xl text-sm leading-6">
+            Finished pieces from our Mildura workshop will appear here. In the meantime, start a design or message us
+            on Facebook.
+          </p>
+          <div className="mt-5 flex flex-wrap gap-4 text-sm">
+            <Link href="/design" className="font-semibold text-[#f2af48] underline-offset-4 hover:underline">
+              Design here
+            </Link>
+            <a href="https://m.me/1191214420747962" className="font-semibold text-[#f2af48] underline-offset-4 hover:underline">
+              Message us on Facebook
+            </a>
+          </div>
+        </div>
+      )}
+      <div className="mt-6 rounded-3xl border border-[#eccd8c]/20 bg-[#241b14] p-6">
+        <h3 className="font-display text-2xl">Picked up a piece? Leave an honest review</h3>
+        <p className="mt-2 max-w-xl text-sm leading-6 text-[#e7d7c3]">
+          If you have a moment, an honest review helps other Mildura locals find us. Tell it as it was.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <a href="https://www.facebook.com/1191214420747962/reviews" className={designButtonClass}>
+            Review on Facebook
+          </a>
+          {googleReview ? (
+            <a
+              href={googleReview}
+              className="inline-flex min-h-10 items-center justify-center rounded-full border border-[#eccd8c]/45 px-5 text-sm font-semibold text-[#eccd8c]"
+            >
+              Review on Google
+            </a>
+          ) : null}
+        </div>
+      </div>
+    </section>
   );
 }

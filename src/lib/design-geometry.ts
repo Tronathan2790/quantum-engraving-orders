@@ -64,9 +64,9 @@ export function initialLayers(blank: Blank): { text: LayerBox; motif: LayerBox }
   const cy = safe.y + safe.h / 2;
 
   if (blank.safeHeightMm < 30) {
-    const motifSize = Math.min(blank.safeHeightMm - 2, 14);
+    const motifSize = Math.min(blank.safeHeightMm - 4, blank.safeWidthMm * 0.4, 14);
     const gap = 2;
-    const textWidth = blank.safeWidthMm - motifSize - gap - 2;
+    const textWidth = Math.max(4, blank.safeWidthMm - motifSize - gap - 2);
     return {
       text: {
         cxMm: safe.x + 1 + textWidth / 2,

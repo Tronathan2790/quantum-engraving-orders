@@ -29,6 +29,12 @@ export function Confirmation({ confirmation }: { confirmation: OrderConfirmation
             <span className="text-[#eccd8c]">Quantity: </span>
             {confirmation.quantity}
           </p>
+          {confirmation.giftWrap ? (
+            <p className="mt-1">
+              <span className="text-[#eccd8c]">Gift-ready wrap: </span>
+              $7.00 AUD
+            </p>
+          ) : null}
           <p className="mt-1">
             <span className="text-[#eccd8c]">Total: </span>
             <span className="font-semibold text-[#f2af48]">{confirmation.totalLabel}</span>

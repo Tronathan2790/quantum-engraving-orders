@@ -1,5 +1,6 @@
 import { PAYID, PAYID_NAME } from "@/lib/config";
-import { webhookTotalAud } from "@/lib/design-geometry";
+import { orderTotalLabel } from "@/lib/format";
+import type { PublishFlags } from "@/lib/offers";
 import type { Order } from "@/lib/types";
 
 export type OrderConfirmation = {
@@ -11,6 +12,8 @@ export type OrderConfirmation = {
   quantity: number;
   totalLabel: string;
   amountDueCents: number | null;
+  giftWrap: boolean;
+  giftWrapPriceAud: number;
   payid: string;
   payidName: string;
   previewPng: string | null;
@@ -24,7 +27,9 @@ export type DesignLinkView =
       state: "active";
       customerName: string;
       preselectedItemId: string | null;
+      initialQuantity: number;
       expiresAt: string | null;
+      publish: PublishFlags;
     }
   | { state: "used"; confirmation: OrderConfirmation };
 
@@ -36,8 +41,10 @@ export function confirmationFromOrder(order: Order): OrderConfirmation {
     itemName: order.itemName,
     itemSku: order.itemSku,
     quantity: order.quantity,
-    totalLabel: webhookTotalAud(order.amountDueCents),
+    totalLabel: orderTotalLabel(order),
     amountDueCents: order.amountDueCents,
+    giftWrap: order.giftWrap,
+    giftWrapPriceAud: order.giftWrapPriceAud,
     payid: PAYID,
     payidName: PAYID_NAME,
     previewPng: order.designPreviewPng,

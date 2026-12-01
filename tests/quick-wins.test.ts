@@ -1,0 +1,398 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { POST as createSession } from "@/app/api/design/session/route";
+import { POST as createLink } from "@/app/api/design-links/route";
+import { POST as submitDesign } from "@/app/api/design/[token]/submit/route";
+import { GET as exportSvg } from "@/app/api/orders/[id]/export/svg/route";
+import { POST as reviewNudge } from "@/app/api/orders/[id]/review-nudge/route";
+import { PATCH } from "@/app/api/orders/[id]/route";
+import { POST as createOrder } from "@/app/api/orders/route";
+import { BLANKS } from "@/lib/catalog";
+import { resetDbForTests } from "@/lib/db";
+import { initialLayers } from "@/lib/design-geometry";
+import { byoBlank, designerChoices, publishFlagsFromEnv } from "@/lib/offers";
+import { designTotals, priceGuideLine } from "@/lib/pricing";
+import { reviewEmail, reviewMessengerText } from "@/lib/reviews";
+import type { Order } from "@/lib/types";
+import { buildXtoolSvg, formatSvgNumber, mmToSvgUnits } from "@/lib/xtool-svg";
+import { placementStatus } from "@/lib/design-geometry";
+
+const TINY_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function request(path: string, init: RequestInit = {}) {
+  return new Request(new URL(path, "http://localhost"), init);
+}
+
+function bearer(init: RequestInit = {}): RequestInit {
+  return {
+    ...init,
+    headers: {
+      ...(init.headers ?? {}),
+      authorization: "Bearer test-key",
+    },
+  };
+}
+
+describe("gift wrap pricing", () => {
+  it("adds a flat $7 and keeps quotes non-numeric", () => {
+    const board = designTotals(4900, 2, true);
+    expect(board.itemTotalCents).toBe(9800);
+    expect(board.giftWrapPriceCents).toBe(700);
+    expect(board.grandTotalCents).toBe(10500);
+    expect(designTotals(4900, 3, true).giftWrapPriceCents).toBe(700);
+    expect(designTotals(9900, 1, true).grandTotalCents).toBe(10600);
+    const quote = designTotals(null, 2, true);
+    expect(quote.grandTotalCents).toBeNull();
+    expect(quote.giftWrapPriceAud).toBe(7);
+    expect(priceGuideLine(null, 1, true, "Quote / TBC")).toBe("Quote / TBC + $7 AUD");
+    expect(priceGuideLine(4900, 1, true)).toBe("$49.00 + $7.00 wrap = $56.00 AUD");
+  });
+});
+
+describe("designer catalog flags", () => {
+  it("publishes only the stock-confirmed sets by default", () => {
+    const flags = publishFlagsFromEnv({});
+    const keys = designerChoices(flags, byoBlank(100, 80, "char-wood")).map((choice) => choice.key);
+    expect(keys).toContain("QE-BB-SET");
+    expect(keys).toContain("QE-MDF3-C4");
+    expect(keys).toContain("byo");
+    expect(keys).not.toContain("QE-WG-6");
+    expect(keys).not.toContain("QE-SL-4");
+    expect(keys).not.toContain("pet-kit");
+  });
+
+  it("keeps a small BYO blank inside the safe area", () => {
+    const blank = byoBlank(15, 15, "char-wood");
+    const layers = initialLayers(blank);
+    expect(placementStatus(blank, layers.text, layers.motif)).toBe("inside");
+  });
+});
+
+describe("xTool SVG", () => {
+  it("uses exact millimetres and a 96 DPI viewBox with outlined paths", () => {
+    const board = BLANKS.find((item) => item.sku === "QE-BB-L");
+    if (!board) throw new Error("missing board");
+    const layers = initialLayers(board);
+    const svg = buildXtoolSvg(board, {
+      itemSku: board.sku,
+      text: "Hi",
+      font: { id: "outfit", label: "Clean Modern Sans", family: "Outfit" },
+      motif: { id: "hearts", label: "Hearts", threshold: null },
+      layout: { text: layers.text, motif: layers.motif },
+      safeAreaStatus: "inside",
+      customerNote: null,
+    });
+    expect(svg).toContain('width="180mm"');
+    expect(svg).toContain('height="120mm"');
+    expect(svg).toContain(
+      `viewBox="0 0 ${formatSvgNumber(mmToSvgUnits(180))} ${formatSvgNumber(mmToSvgUnits(120))}"`,
+    );
+    expect(svg).toContain("<path");
+    expect(svg).not.toMatch(/<text[\s>]/);
+    expect(mmToSvgUnits(180)).toBeCloseTo((180 * 96) / 25.4, 6);
+  });
+});
+
+describe("honest review copy", () => {
+  it("never asks for stars or offers a discount, and hides Google when unset", () => {
+    const messenger = reviewMessengerText({ customerName: "Sarah Murray", orderRef: "QE-1008", googleUrl: null });
+    const email = reviewEmail({ customerName: "", orderRef: "QE-1008", googleUrl: null });
+    for (const text of [messenger, email.text, email.subject]) {
+      expect(text.toLowerCase()).not.toContain("5 star");
+      expect(text.toLowerCase()).not.toContain("discount");
+      expect(text.toLowerCase()).not.toContain("voucher");
+      expect(text).not.toContain("Google:");
+      expect(text).not.toContain("Review on Google");
+    }
+    expect(messenger).toContain("Hi Sarah");
+    expect(email.text).toContain("Hi there");
+    expect(email.subject).toBe("Thanks for picking up your order QE-1008");
+    const withGoogle = reviewMessengerText({
+      customerName: "Sarah",
+      orderRef: "QE-1008",
+      googleUrl: "https://g.page/example",
+    });
+    expect(withGoogle).toContain("Google: https://g.page/example");
+  });
+});
+
+describe("public design, exports, and review nudges", () => {
+  beforeEach(async () => {
+    await resetDbForTests();
+    process.env.SQLITE_PATH = ":memory:";
+    process.env.ORDERS_API_KEY = "test-key";
+    process.env.DASHBOARD_PASSWORD = "test-pass";
+    process.env.SESSION_SECRET = "test-session-secret";
+    delete process.env.ORDER_COMPLETED_WEBHOOK_URL;
+    delete process.env.ORDER_COMPLETED_WEBHOOK_SECRET;
+    delete process.env.GOOGLE_REVIEW_URL;
+    delete process.env.PUBLISH_WINE_GLASS_SETS;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("ok", { status: 200 })),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function designBody(overrides: Record<string, unknown> = {}) {
+    const blank = BLANKS.find((item) => item.sku === "QE-BB-L") ?? BLANKS[0];
+    const layers = initialLayers(blank);
+    return {
+      customerName: "Sarah Murray",
+      itemSku: blank.sku,
+      text: "The Murrays",
+      fontId: "great-vibes",
+      motifId: "hearts",
+      layout: { text: layers.text, motif: layers.motif },
+      quantity: 1,
+      previewPng: TINY_PNG,
+      ...overrides,
+    };
+  }
+
+  async function openPublic(body: Record<string, unknown> = {}) {
+    const response = await createSession(
+      request("/api/design/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    const payload = (await response.json()) as { token: string; key: string; error?: string };
+    return { response, payload };
+  }
+
+  it("accepts a public design and prices gift wrap, including BYO quotes", async () => {
+    const opened = await openPublic({});
+    expect(opened.response.status).toBe(201);
+    expect(opened.payload.key).toBe("QE-BB-L");
+
+    const wrapped = await submitDesign(
+      request(`/api/design/${opened.payload.token}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(designBody({ quantity: 2, giftWrap: true })),
+      }),
+      { params: Promise.resolve({ token: opened.payload.token }) },
+    );
+    expect(wrapped.status).toBe(201);
+    const board = (await wrapped.json()) as { order: Order };
+    expect(board.order.channel).toBe("website");
+    expect(board.order.customerPsid).toBeNull();
+    expect(board.order.giftWrap).toBe(true);
+    expect(board.order.giftWrapPriceAud).toBe(7);
+    expect(board.order.amountDueCents).toBe(10500);
+
+    const byoLink = await openPublic({ item: "byo" });
+    expect(byoLink.payload.key).toBe("byo");
+    const byoBlankChoice = byoBlank(100, 80, "char-wood");
+    const layers = initialLayers(byoBlankChoice);
+    const byo = await submitDesign(
+      request(`/api/design/${byoLink.payload.token}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          designBody({
+            itemSku: null,
+            giftWrap: true,
+            layout: { text: layers.text, motif: layers.motif },
+            byo: {
+              description: "Heirloom timber box",
+              material: "wood",
+              engravableWidthMm: 100,
+              engravableHeightMm: 80,
+              photoAttached: false,
+            },
+          }),
+        ),
+      }),
+      { params: Promise.resolve({ token: byoLink.payload.token }) },
+    );
+    expect(byo.status).toBe(201);
+    const byoOrder = (await byo.json()) as { order: Order };
+    expect(byoOrder.order.itemSku).toBeNull();
+    expect(byoOrder.order.amountDueCents).toBeNull();
+    expect(byoOrder.order.priceAud).toBe(0);
+    expect(byoOrder.order.designSpecs?.byo?.flag).toBe(
+      "Customer-supplied item (BYO) - Quote & drop-off in Mildura",
+    );
+    expect(byoOrder.order.designSpecs?.byo?.description).toBe("Heirloom timber box");
+
+    const setLink = await openPublic({ item: "board-set", sku: "QE-BB-SET" });
+    const setResponse = await submitDesign(
+      request(`/api/design/${setLink.payload.token}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(designBody({ itemSku: "QE-BB-SET", giftWrap: true, quantity: 1 })),
+      }),
+      { params: Promise.resolve({ token: setLink.payload.token }) },
+    );
+    expect(setResponse.status).toBe(201);
+    const setOrder = (await setResponse.json()) as { order: Order };
+    expect(setOrder.order.itemSku).toBe("QE-BB-SET");
+    expect(setOrder.order.amountDueCents).toBe(10600);
+
+    const messenger = await createLink(
+      request("/api/design-links", {
+        ...bearer({ method: "POST" }),
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({
+          customerName: "Amelia Brooks",
+          customerPsid: "psid-1",
+          preselectedItemId: "QE-WG-1",
+        }),
+      }),
+    );
+    expect(messenger.status).toBe(201);
+  });
+
+  it("requires admin auth for exports and sends a review nudge once", async () => {
+    process.env.ORDER_COMPLETED_WEBHOOK_URL = "http://messenger.test/hook";
+    const created = await createOrder(
+      request("/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({
+          customerName: "Sarah Murray",
+          customerPsid: "psid-9",
+          itemName: "Bamboo Board",
+          itemSku: "QE-BB-L",
+          quantity: 1,
+          priceAud: 49,
+          paymentStatus: "pending_payment",
+        }),
+      }),
+    );
+    const order = (await created.json()) as Order;
+
+    const deniedSvg = await exportSvg(request(`/api/orders/${order.id}/export/svg`), {
+      params: Promise.resolve({ id: order.id }),
+    });
+    expect(deniedSvg.status).toBe(401);
+    const deniedNudge = await reviewNudge(
+      request(`/api/orders/${order.id}/review-nudge`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(deniedNudge.status).toBe(401);
+
+    const tooSoon = await reviewNudge(
+      request(`/api/orders/${order.id}/review-nudge`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(tooSoon.status).toBe(409);
+
+    vi.mocked(fetch).mockClear();
+    const completed = await PATCH(
+      request(`/api/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({ status: "completed", scheduleReviewNudge: false }),
+      }),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(completed.status).toBe(200);
+    expect(vi.mocked(fetch).mock.calls.some((call) => String(call[1]?.body).includes("order.review_nudge"))).toBe(
+      false,
+    );
+
+    const first = await reviewNudge(
+      request(`/api/orders/${order.id}/review-nudge`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(first.status).toBe(200);
+    const nudged = (await first.json()) as Order;
+    expect(nudged.reviewNudgeSentAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    const nudgeCalls = vi.mocked(fetch).mock.calls.filter((call) => String(call[1]?.body).includes("order.review_nudge"));
+    expect(nudgeCalls).toHaveLength(1);
+    const nudgeBody = JSON.parse(String(nudgeCalls[0][1]?.body)) as { messengerText: string };
+    expect(nudgeBody.messengerText.toLowerCase()).not.toContain("5 star");
+    expect(nudgeBody.messengerText.toLowerCase()).not.toContain("discount");
+
+    const again = await reviewNudge(
+      request(`/api/orders/${order.id}/review-nudge`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(again.status).toBe(200);
+    const second = (await again.json()) as Order;
+    expect(second.reviewNudgeSentAt).toBe(nudged.reviewNudgeSentAt);
+    expect(
+      vi.mocked(fetch).mock.calls.filter((call) => String(call[1]?.body).includes("order.review_nudge")),
+    ).toHaveLength(1);
+
+    const opened = await openPublic({});
+    const designed = await submitDesign(
+      request(`/api/design/${opened.payload.token}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(designBody()),
+      }),
+      { params: Promise.resolve({ token: opened.payload.token }) },
+    );
+    const designedOrder = ((await designed.json()) as { order: Order }).order;
+    const svgDenied = await exportSvg(request(`/api/orders/${designedOrder.id}/export/svg`), {
+      params: Promise.resolve({ id: designedOrder.id }),
+    });
+    expect(svgDenied.status).toBe(401);
+    const svg = await exportSvg(
+      request(`/api/orders/${designedOrder.id}/export/svg`, bearer()),
+      { params: Promise.resolve({ id: designedOrder.id }) },
+    );
+    expect(svg.status).toBe(200);
+    expect(svg.headers.get("content-type")).toContain("image/svg+xml");
+    const markup = await svg.text();
+    expect(markup).toContain('width="180mm"');
+    expect(markup).not.toMatch(/<text[\s>]/);
+
+    const quiet = await createOrder(
+      request("/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({
+          customerName: "Walk In",
+          itemName: "Coaster",
+          quantity: 1,
+          priceAud: 15,
+          paymentStatus: "pending_payment",
+        }),
+      }),
+    );
+    const walkIn = (await quiet.json()) as Order;
+    await PATCH(
+      request(`/api/orders/${walkIn.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({ status: "completed" }),
+      }),
+      { params: Promise.resolve({ id: walkIn.id }) },
+    );
+    const noChannel = await reviewNudge(
+      request(`/api/orders/${walkIn.id}/review-nudge`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ id: walkIn.id }) },
+    );
+    expect(noChannel.status).toBe(409);
+  });
+});

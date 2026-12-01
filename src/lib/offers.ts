@@ -1,0 +1,355 @@
+import setsFile from "@/data/sets.json";
+import { BLANKS, blankBySku, type Blank, type EtchMode } from "@/lib/catalog";
+import { BYO_FLAG } from "@/lib/pricing";
+import type { BundleDetails, ByoDetails, ByoMaterial, DesignSpecs } from "@/lib/types";
+
+export type SetVisibility = "public" | "wine" | "slate" | "pet";
+
+export type CatalogSet = {
+  id: string;
+  sku: string;
+  title: string;
+  contents: string;
+  description: string;
+  priceAud: number;
+  separateTotalAud: number;
+  saveAud: number | null;
+  pieces: number;
+  bestValue: boolean;
+  savePill: boolean;
+  visibility: SetVisibility;
+  canvasSku: string;
+  note: string;
+  pickup: string | null;
+};
+
+export type CatalogBundle = {
+  id: string;
+  title: string;
+  description: string;
+  priceAud: number;
+  separateTotalAud: number;
+  saveAud: number | null;
+  pieces: number;
+  bestValue: boolean;
+  savePill: boolean;
+  visibility: SetVisibility;
+  canvasSku: string;
+  note: string;
+  contents: BundleDetails["contents"];
+};
+
+export type PublishFlags = {
+  wine: boolean;
+  slate: boolean;
+  pet: boolean;
+};
+
+export const BYO_KEY = "byo";
+
+export const BYO_MATERIALS: readonly { id: ByoMaterial; label: string; etch: EtchMode }[] = [
+  { id: "wood", label: "Wood / Bamboo", etch: "char-wood" },
+  { id: "coat", label: "Coated Metal / Tumbler", etch: "silver-reveal" },
+  { id: "glass", label: "Glass", etch: "frosted-glass" },
+  { id: "leather", label: "Leather", etch: "leather" },
+  { id: "acrylic", label: "Acrylic", etch: "acrylic" },
+  { id: "other", label: "Other", etch: "other" },
+];
+
+const ITEM_TO_KEY: Record<string, string> = {
+  glass: "QE-WG-1",
+  board: "QE-BB-L",
+  tumbler: "QE-TUM-12",
+  opener: "QE-BO-1",
+  coaster: "QE-MDF3-C1",
+  byo: BYO_KEY,
+};
+
+const SLATE_BLANK: Blank = {
+  sku: "QE-SL-1",
+  name: "Slate Coaster",
+  detail: "10 cm round",
+  priceCents: 1900,
+  faceWidthMm: 100,
+  faceHeightMm: 100,
+  safeWidthMm: 70,
+  safeHeightMm: 70,
+  etch: "char-wood",
+};
+
+const PET_BLANK: Blank = {
+  sku: "QE-KEY-50",
+  name: "Pet kit",
+  detail: "Tag and keyring",
+  priceCents: null,
+  faceWidthMm: 50,
+  faceHeightMm: 50,
+  safeWidthMm: 36,
+  safeHeightMm: 36,
+  etch: "acrylic",
+};
+
+export const CATALOG_SETS = setsFile.sets as CatalogSet[];
+export const CATALOG_BUNDLES = setsFile.bundles as CatalogBundle[];
+
+export function publishFlagsFromEnv(env: Record<string, string | undefined> = process.env): PublishFlags {
+  return {
+    wine: envFlag(env, "PUBLISH_WINE_GLASS_SETS"),
+    slate: envFlag(env, "PUBLISH_SLATE_SETS"),
+    pet: envFlag(env, "PUBLISH_PET_KIT"),
+  };
+}
+
+function envFlag(env: Record<string, string | undefined>, name: string): boolean {
+  const value = env[name]?.trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes" || value === "on";
+}
+
+export function isVisible(visibility: SetVisibility, flags: PublishFlags): boolean {
+  if (visibility === "public") return true;
+  if (visibility === "wine") return flags.wine;
+  if (visibility === "slate") return flags.slate;
+  return flags.pet;
+}
+
+export function setBySku(sku: string): CatalogSet | undefined {
+  return CATALOG_SETS.find((set) => set.sku === sku);
+}
+
+export function setById(id: string): CatalogSet | undefined {
+  return CATALOG_SETS.find((set) => set.id === id);
+}
+
+export function bundleById(id: string): CatalogBundle | undefined {
+  return CATALOG_BUNDLES.find((bundle) => bundle.id === id);
+}
+
+export function canvasBlank(sku: string): Blank | undefined {
+  return blankBySku(sku) ?? (sku === SLATE_BLANK.sku ? SLATE_BLANK : undefined) ?? (sku === PET_BLANK.sku ? PET_BLANK : undefined);
+}
+
+export function byoMaterial(id: string): (typeof BYO_MATERIALS)[number] | undefined {
+  return BYO_MATERIALS.find((material) => material.id === id);
+}
+
+export function clampEngravableMm(value: number): number {
+  if (!Number.isFinite(value)) return 100;
+  return Math.min(400, Math.max(15, Math.round(value)));
+}
+
+export function byoBlank(safeWidthMm: number, safeHeightMm: number, etch: EtchMode): Blank {
+  const width = clampEngravableMm(safeWidthMm);
+  const height = clampEngravableMm(safeHeightMm);
+  const margin = 20;
+  return {
+    sku: "BYO",
+    name: "Your Own Item",
+    detail: "Bring your own - Quote",
+    priceCents: null,
+    faceWidthMm: width + margin,
+    faceHeightMm: height + margin,
+    safeWidthMm: width,
+    safeHeightMm: height,
+    etch,
+  };
+}
+
+export function makeByoDetails(input: {
+  description: string;
+  material: ByoMaterial;
+  widthMm: number;
+  heightMm: number;
+  photoAttached: boolean;
+}): ByoDetails {
+  const material = byoMaterial(input.material) ?? BYO_MATERIALS[0];
+  return {
+    customerSupplied: true,
+    flag: BYO_FLAG,
+    description: input.description.trim(),
+    material: material.id,
+    materialLabel: material.label,
+    photoAttached: input.photoAttached,
+    engravableMm: {
+      width: clampEngravableMm(input.widthMm),
+      height: clampEngravableMm(input.heightMm),
+    },
+  };
+}
+
+export type DesignerChoice = {
+  key: string;
+  kind: "blank" | "set" | "bundle" | "byo";
+  name: string;
+  detail: string;
+  priceLabel: string;
+  unitCents: number | null;
+  quoteLabel: string;
+  note: string | null;
+  orderSku: string | null;
+  blank: Blank;
+  bundle: BundleDetails | null;
+};
+
+function money(aud: number): string {
+  return `$${aud.toFixed(2)}`;
+}
+
+export function choiceForBlank(blank: Blank): DesignerChoice {
+  return {
+    key: blank.sku,
+    kind: "blank",
+    name: blank.name,
+    detail: blank.detail,
+    priceLabel: blank.priceCents == null ? "Quote" : `$${blank.priceCents / 100}`,
+    unitCents: blank.priceCents,
+    quoteLabel: "Quote on review",
+    note: null,
+    orderSku: blank.sku,
+    blank,
+    bundle: null,
+  };
+}
+
+export function choiceForSet(set: CatalogSet): DesignerChoice | null {
+  const blank = canvasBlank(set.canvasSku);
+  if (!blank) return null;
+  return {
+    key: set.sku,
+    kind: "set",
+    name: set.title,
+    detail: set.contents,
+    priceLabel: money(set.priceAud),
+    unitCents: Math.round(set.priceAud * 100),
+    quoteLabel: "Quote on review",
+    note: set.note,
+    orderSku: set.sku,
+    blank,
+    bundle: null,
+  };
+}
+
+export function choiceForBundle(bundle: CatalogBundle): DesignerChoice | null {
+  const blank = canvasBlank(bundle.canvasSku);
+  if (!blank) return null;
+  return {
+    key: bundle.id,
+    kind: "bundle",
+    name: bundle.title,
+    detail: bundle.description,
+    priceLabel: money(bundle.priceAud),
+    unitCents: Math.round(bundle.priceAud * 100),
+    quoteLabel: "Quote on review",
+    note: bundle.note,
+    orderSku: null,
+    blank,
+    bundle: {
+      id: bundle.id,
+      name: bundle.title,
+      priceAud: bundle.priceAud,
+      separateTotalAud: bundle.separateTotalAud,
+      contents: bundle.contents,
+    },
+  };
+}
+
+export function choiceForByo(blank: Blank): DesignerChoice {
+  return {
+    key: BYO_KEY,
+    kind: "byo",
+    name: "Your Own Item",
+    detail: "Bring your own - Quote",
+    priceLabel: "Quote / TBC",
+    unitCents: null,
+    quoteLabel: "Quote / TBC",
+    note: BYO_FLAG,
+    orderSku: null,
+    blank,
+    bundle: null,
+  };
+}
+
+export function designerChoices(flags: PublishFlags, byo: Blank): DesignerChoice[] {
+  const choices: DesignerChoice[] = BLANKS.map(choiceForBlank);
+  for (const set of CATALOG_SETS) {
+    if (!isVisible(set.visibility, flags)) continue;
+    const choice = choiceForSet(set);
+    if (choice) choices.push(choice);
+  }
+  for (const bundle of CATALOG_BUNDLES) {
+    if (!isVisible(bundle.visibility, flags)) continue;
+    const choice = choiceForBundle(bundle);
+    if (choice) choices.push(choice);
+  }
+  choices.push(choiceForByo(byo));
+  return choices;
+}
+
+export function resolveChoice(key: string, byo: Blank): DesignerChoice {
+  if (key === BYO_KEY) return choiceForByo(byo);
+  const set = setBySku(key);
+  if (set) {
+    const choice = choiceForSet(set);
+    if (choice) return choice;
+  }
+  const bundle = bundleById(key);
+  if (bundle) {
+    const choice = choiceForBundle(bundle);
+    if (choice) return choice;
+  }
+  const blank = blankBySku(key);
+  if (blank) return choiceForBlank(blank);
+  return choiceForBlank(BLANKS[0]);
+}
+
+export function isKnownDesignItem(id: string): boolean {
+  if (id === BYO_KEY) return true;
+  if (blankBySku(id)) return true;
+  if (setBySku(id) || setById(id)) return true;
+  if (bundleById(id)) return true;
+  return false;
+}
+
+export function clampQuantity(value: number | null | undefined): number {
+  if (value == null || !Number.isFinite(value)) return 1;
+  return Math.min(24, Math.max(1, Math.round(value)));
+}
+
+/** Public /design query. Unknown ids fall back to the bamboo board. */
+export function resolvePublicSelection(input: {
+  item?: string | null;
+  sku?: string | null;
+  qty?: number | null;
+  bundle?: string | null;
+}): { key: string; quantity: number } {
+  const quantity = clampQuantity(input.qty);
+  const bundle = input.bundle?.trim();
+  if (bundle && bundleById(bundle)) return { key: bundle, quantity };
+  const sku = input.sku?.trim();
+  if (sku && (blankBySku(sku) || setBySku(sku))) return { key: sku, quantity };
+  const item = input.item?.trim();
+  if (item && ITEM_TO_KEY[item]) return { key: ITEM_TO_KEY[item], quantity };
+  if (item && setById(item)) return { key: setById(item)!.sku, quantity };
+  return { key: "QE-BB-L", quantity };
+}
+
+export function defaultByoBlank(): Blank {
+  return byoBlank(100, 80, "char-wood");
+}
+
+export function blankForSpecs(specs: DesignSpecs): Blank | null {
+  if (specs.byo) {
+    const material = byoMaterial(specs.byo.material);
+    return byoBlank(
+      specs.byo.engravableMm.width,
+      specs.byo.engravableMm.height,
+      material?.etch ?? "char-wood",
+    );
+  }
+  if (specs.bundle) {
+    const bundle = bundleById(specs.bundle.id);
+    if (bundle) return canvasBlank(bundle.canvasSku) ?? null;
+  }
+  const set = setBySku(specs.itemSku);
+  if (set) return canvasBlank(set.canvasSku) ?? null;
+  return blankBySku(specs.itemSku) ?? null;
+}

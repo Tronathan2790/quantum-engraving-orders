@@ -1,13 +1,27 @@
 import { randomBytes } from "node:crypto";
 
-import { blankBySku, fontById, motifById } from "@/lib/catalog";
+import { fontById, motifById } from "@/lib/catalog";
 import { DEFAULT_DESIGN_LINK_HOURS, MAX_PREVIEW_BYTES, PAYID } from "@/lib/config";
 import { databaseDialect, getDb, type Sql } from "@/lib/db";
 import { describeBox, placementStatus, pngDataUrlBytes, webhookTotalAud } from "@/lib/design-geometry";
 import { confirmationFromOrder, isDesignToken, type DesignLinkView } from "@/lib/design-view";
+import {
+  bundleById,
+  byoBlank,
+  byoMaterial,
+  clampQuantity,
+  defaultByoBlank,
+  isKnownDesignItem,
+  makeByoDetails,
+  publishFlagsFromEnv,
+  resolveChoice,
+  resolvePublicSelection,
+  setBySku,
+} from "@/lib/offers";
 import { getOrder, insertOrder } from "@/lib/orders";
-import type { DesignSpecs, Order } from "@/lib/types";
-import type { CreateDesignLinkInput, SubmitDesignInput } from "@/lib/validation";
+import { designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
+import type { ByoDetails, DesignSpecs, Order, OrderChannel } from "@/lib/types";
+import type { CreateDesignLinkInput, PublicDesignSessionInput, SubmitDesignInput } from "@/lib/validation";
 import { deliverDesignerWebhook } from "@/lib/webhook";
 
 export class DesignLinkNotFoundError extends Error {
@@ -51,6 +65,9 @@ type DesignLinkRow = {
   created_at: unknown;
   used_at: unknown;
   expires_at: unknown;
+  channel?: string | null;
+  initial_quantity?: number | string | null;
+  bundle_id?: string | null;
 };
 
 function asIso(value: unknown): string | null {
@@ -86,7 +103,7 @@ export async function createDesignLink(input: CreateDesignLinkInput): Promise<{
   token: string;
   expiresAt: string;
 }> {
-  if (input.preselectedItemId && !blankBySku(input.preselectedItemId)) {
+  if (input.preselectedItemId && !isKnownDesignItem(input.preselectedItemId)) {
     throw new DesignLinkInputError("Unknown item");
   }
   const db = await getDb();
@@ -110,6 +127,33 @@ export async function createDesignLink(input: CreateDesignLinkInput): Promise<{
     ],
   );
   return { token, expiresAt };
+}
+
+export async function createPublicDesignSession(input: PublicDesignSessionInput): Promise<{
+  token: string;
+  expiresAt: string;
+  key: string;
+  quantity: number;
+}> {
+  const selection = resolvePublicSelection({
+    item: input.item,
+    sku: input.sku,
+    qty: input.qty,
+    bundle: input.bundle,
+  });
+  const db = await getDb();
+  const token = createDesignToken();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
+  const bundleId = bundleById(selection.key) ? selection.key : null;
+  await db.run(
+    `INSERT INTO design_links (
+      token, customer_name, customer_psid, messenger_thread_id, preselected_item_id,
+      status, order_id, created_at, used_at, expires_at, channel, initial_quantity, bundle_id
+    ) VALUES (?, '', NULL, NULL, ?, 'active', NULL, ?, NULL, ?, 'website', ?, ?)`,
+    [token, selection.key, now.toISOString(), expiresAt, selection.quantity, bundleId],
+  );
+  return { token, expiresAt, key: selection.key, quantity: selection.quantity };
 }
 
 async function readLink(db: Sql, token: string): Promise<DesignLinkRow | undefined> {
@@ -139,13 +183,49 @@ export async function getDesignLinkView(token: string): Promise<DesignLinkView> 
     state: "active",
     customerName: String(row.customer_name),
     preselectedItemId: row.preselected_item_id == null ? null : String(row.preselected_item_id),
+    initialQuantity: clampQuantity(
+      row.initial_quantity == null || row.initial_quantity === "" ? 1 : Number(row.initial_quantity),
+    ),
     expiresAt: asIso(row.expires_at),
+    publish: publishFlagsFromEnv(),
   };
 }
 
-function buildSpecs(input: SubmitDesignInput): { specs: DesignSpecs; details: string; blankName: string } {
-  const blank = blankBySku(input.itemSku);
-  if (!blank) throw new DesignLinkInputError("Unknown item");
+function buildSpecs(input: SubmitDesignInput): {
+  specs: DesignSpecs;
+  details: string;
+  itemName: string;
+  orderSku: string | null;
+  unitCents: number | null;
+  quoteLabel: string;
+  byo: ByoDetails | null;
+  blank: ReturnType<typeof resolveChoice>["blank"];
+} {
+  const giftWrap = input.giftWrap === true;
+  let byo: ByoDetails | null = null;
+  let choice = resolveChoice(input.itemSku ?? "", defaultByoBlank());
+
+  if (input.byo) {
+    const material = byoMaterial(input.byo.material);
+    if (!material) throw new DesignLinkInputError("Unknown material");
+    byo = makeByoDetails({
+      description: input.byo.description,
+      material: material.id,
+      widthMm: input.byo.engravableWidthMm,
+      heightMm: input.byo.engravableHeightMm,
+      photoAttached: input.byo.photoAttached,
+    });
+    choice = resolveChoice("byo", byoBlank(byo.engravableMm.width, byo.engravableMm.height, material.etch));
+  } else if (input.bundleId) {
+    if (!bundleById(input.bundleId)) throw new DesignLinkInputError("Unknown bundle");
+    choice = resolveChoice(input.bundleId, defaultByoBlank());
+    if (choice.kind !== "bundle") throw new DesignLinkInputError("Unknown bundle");
+  } else if (input.itemSku && (setBySku(input.itemSku) || choice.kind === "blank") && choice.key === input.itemSku) {
+    choice = resolveChoice(input.itemSku, defaultByoBlank());
+  } else {
+    throw new DesignLinkInputError("Unknown item");
+  }
+
   const font = fontById(input.fontId);
   if (!font) throw new DesignLinkInputError("Unknown font");
 
@@ -162,8 +242,9 @@ function buildSpecs(input: SubmitDesignInput): { specs: DesignSpecs; details: st
   if (bytes > MAX_PREVIEW_BYTES) throw new DesignLinkInputError("Preview image is too large");
 
   const note = input.customerNote?.trim() ? input.customerNote.trim() : null;
+  const blank = choice.blank;
   const specs: DesignSpecs = {
-    itemSku: blank.sku,
+    itemSku: byo ? "BYO" : (choice.orderSku ?? blank.sku),
     text,
     font: { id: font.id, label: font.label, family: font.family },
     motif: motif
@@ -179,6 +260,10 @@ function buildSpecs(input: SubmitDesignInput): { specs: DesignSpecs; details: st
     },
     safeAreaStatus: placementStatus(blank, text ? input.layout.text : null, motif ? input.layout.motif : null),
     customerNote: note,
+    giftWrap,
+    giftWrapPriceAud: giftWrap ? 7 : 0,
+    byo,
+    bundle: choice.bundle,
   };
   const details = [
     `Text: ${specs.text || "(none)"}`,
@@ -187,15 +272,32 @@ function buildSpecs(input: SubmitDesignInput): { specs: DesignSpecs; details: st
     describeBox("Text box", specs.layout.text),
     describeBox("Motif box", specs.layout.motif),
     `Safe area: ${specs.safeAreaStatus}`,
-  ].join(" | ");
-  return { specs, details, blankName: `${blank.name} (${blank.detail})` };
+    giftWrap ? "Gift wrap: Yes - +$7 AUD" : "Gift wrap: No",
+    byo ? byo.flag : null,
+    byo ? `Description: ${byo.description}` : null,
+    byo ? `Material: ${byo.materialLabel}` : null,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+  const itemName =
+    choice.kind === "blank" ? `${blank.name} (${blank.detail})` : choice.kind === "byo" ? "Your Own Item" : choice.name;
+  return {
+    specs,
+    details,
+    itemName,
+    orderSku: choice.orderSku,
+    unitCents: choice.unitCents,
+    quoteLabel: choice.quoteLabel,
+    byo,
+    blank,
+  };
 }
 
 export async function submitDesignLink(token: string, input: SubmitDesignInput): Promise<Order> {
   if (!isDesignToken(token)) throw new DesignLinkNotFoundError();
   const built = buildSpecs(input);
-  const blank = blankBySku(input.itemSku);
-  if (!blank) throw new DesignLinkInputError("Unknown item");
+  const giftWrap = input.giftWrap === true;
+  const totals = designTotals(built.unitCents, input.quantity, giftWrap);
 
   const db = await getDb();
   const now = new Date().toISOString();
@@ -216,8 +318,9 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       throw new DesignLinkExpiredError();
     }
 
-    const customerName = input.customerName?.trim() || String(claimed.customer_name);
-    const amountDueCents = blank.priceCents == null ? null : blank.priceCents * input.quantity;
+    const customerName = input.customerName?.trim() || String(claimed.customer_name).trim();
+    if (!customerName) throw new DesignLinkInputError("Your name is required");
+    const channel: OrderChannel = claimed.channel === "website" ? "website" : "messenger";
     const engravingText =
       built.specs.text || (built.specs.motif ? `Motif: ${built.specs.motif.label}` : null);
 
@@ -225,18 +328,21 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       customerName,
       customerPsid: claimed.customer_psid == null ? null : String(claimed.customer_psid),
       messengerThreadId: claimed.messenger_thread_id == null ? null : String(claimed.messenger_thread_id),
-      itemSku: blank.sku,
-      itemName: built.blankName,
+      itemSku: built.orderSku,
+      itemName: built.itemName,
       quantity: input.quantity,
       engravingText,
       notes: built.specs.customerNote,
-      priceCents: amountDueCents ?? 0,
+      priceCents: totals.grandTotalCents ?? 0,
       paymentStatus: "pending_payment",
       payIdStatus: "unpaid",
-      amountDueCents,
+      amountDueCents: totals.grandTotalCents,
       designSpecs: built.specs,
       designPreviewPng: input.previewPng,
       engravingDetails: built.details,
+      giftWrap,
+      giftWrapPriceCents: totals.giftWrapPriceCents,
+      channel,
     });
 
     await tx.run("UPDATE design_links SET order_id = ? WHERE token = ?", [orderId, token]);
@@ -264,6 +370,32 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       fontLabel: font.label,
       motifLabel: built.specs.motif?.label ?? null,
       customerNote: built.specs.customerNote,
+    }, {
+      channel: order.channel,
+      giftWrap: order.giftWrap,
+      giftWrapPriceAud: order.giftWrapPriceAud,
+      priceGuide: priceGuideLine(built.unitCents, order.quantity, order.giftWrap, built.quoteLabel),
+      byo: built.byo,
+      messengerBlock: messengerHandoffBlock({
+        customerName: order.customerName,
+        itemLine: built.byo
+          ? `Your Own Item - ${built.byo.flag}`
+          : `${order.itemName}${order.itemSku ? ` (${order.itemSku})` : ""}`,
+        quantity: order.quantity,
+        unitCents: built.unitCents,
+        giftWrap: order.giftWrap,
+        quoteLabel: built.quoteLabel,
+        text: built.specs.text,
+        fontLabel: font.label,
+        motifLabel: built.specs.motif?.label ?? null,
+        textLayout: built.specs.layout.text ? describeBox("text", built.specs.layout.text) : null,
+        motifLayout: built.specs.layout.motif ? describeBox("motif", built.specs.layout.motif) : null,
+        safeArea: `${built.blank.safeWidthMm} x ${built.blank.safeHeightMm} mm`,
+        faceSize: `${built.blank.faceWidthMm} x ${built.blank.faceHeightMm} mm`,
+        safeAreaStatus: built.specs.safeAreaStatus,
+        customerNote: built.specs.customerNote,
+        byo: built.byo,
+      }),
     });
     if (delivery.webhookStatus === "failed") {
       console.error("Designer webhook failed", delivery.webhookError);

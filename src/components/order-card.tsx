@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ProductionBar } from "@/components/production-bar";
 import { DEFAULT_PICKUP_NOTE } from "@/lib/config";
 import { describeBox } from "@/lib/design-geometry";
 import {
@@ -30,6 +31,7 @@ export function OrderCard({
   order,
   fresh,
   webhookConfigured,
+  reviewNudgeDelayHours = 3,
   onChange,
   onBusy,
   onUnauthorized,
@@ -37,6 +39,7 @@ export function OrderCard({
   order: Order;
   fresh: boolean;
   webhookConfigured: boolean;
+  reviewNudgeDelayHours?: number;
   onChange: (order: Order, event: "completed" | "updated" | "retried") => void;
   onBusy: (busy: boolean) => void;
   onUnauthorized: () => void;
@@ -46,6 +49,7 @@ export function OrderCard({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [scheduleNudge, setScheduleNudge] = useState(true);
   const reference = order.paymentReference || order.orderNumber;
   const active = order.status !== "completed";
   const messenger = order.customerPsid || order.messengerThreadId;
@@ -73,7 +77,11 @@ export function OrderCard({
   async function complete() {
     const note = pickupNote.trim();
     const updated = await patch(
-      { status: "completed", pickupNote: note.length > 0 ? note : null },
+      {
+        status: "completed",
+        pickupNote: note.length > 0 ? note : null,
+        scheduleReviewNudge: scheduleNudge,
+      },
       "complete",
     );
     if (updated) onChange(updated, "completed");
@@ -162,6 +170,11 @@ export function OrderCard({
             <Badge variant="outline" className="h-6 border-border">
               {STATUS_LABEL[order.status]}
             </Badge>
+            {order.giftWrap ? (
+              <Badge variant="outline" className="h-6 border-primary/40 bg-primary/15 text-primary">
+                Gift wrap
+              </Badge>
+            ) : null}
             <Badge
               variant="outline"
               className={
@@ -249,7 +262,11 @@ export function OrderCard({
         ) : null}
 
         <div className="flex flex-wrap items-center gap-2 pl-2 text-xs text-muted-foreground">
-          {messenger ? (
+          {order.channel === "website" ? (
+            <Badge variant="outline" className="h-6 border-border font-normal">
+              Website
+            </Badge>
+          ) : messenger ? (
             <Badge variant="outline" className="h-6 border-border font-normal">
               Messenger
               {order.customerPsid ? ` · ${shortId(order.customerPsid)}` : ""}
@@ -266,6 +283,15 @@ export function OrderCard({
           {order.completedAt ? <span>Completed {formatSydney(order.completedAt)}</span> : null}
           {order.paidAt ? <span>Paid {formatSydney(order.paidAt)}</span> : null}
         </div>
+
+        <ProductionBar
+          order={order}
+          onUnauthorized={onUnauthorized}
+          onNudge={(updated) => onChange(updated, "updated")}
+        />
+        {order.reviewNudgeSentAt ? (
+          <p className="pl-2 text-xs text-muted-foreground">Nudge sent {formatSydney(order.reviewNudgeSentAt)}</p>
+        ) : null}
 
         {active ? (
           <div className="space-y-3 border-t border-border pt-4 pl-2">
@@ -295,6 +321,14 @@ export function OrderCard({
                 </Button>
               ) : null}
             </div>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={scheduleNudge}
+                onChange={(event) => setScheduleNudge(event.target.checked)}
+              />
+              Send an honest-review nudge in {reviewNudgeDelayHours} hours
+            </label>
             <Button
               type="button"
               className="h-12 w-full text-base font-semibold shadow-[0_12px_30px_-14px_oklch(0.8_0.14_75/0.9)]"

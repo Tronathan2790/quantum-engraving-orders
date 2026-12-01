@@ -181,7 +181,16 @@ function migrateSqlite(db: DatabaseSync) {
   ensureSqliteColumn(db, "orders", "design_specs", "TEXT");
   ensureSqliteColumn(db, "orders", "design_preview_png", "TEXT");
   ensureSqliteColumn(db, "orders", "engraving_details", "TEXT");
+  ensureSqliteColumn(db, "orders", "gift_wrap", "INTEGER NOT NULL DEFAULT 0");
+  ensureSqliteColumn(db, "orders", "gift_wrap_price_cents", "INTEGER NOT NULL DEFAULT 0");
+  ensureSqliteColumn(db, "orders", "channel", "TEXT");
+  ensureSqliteColumn(db, "orders", "customer_email", "TEXT");
+  ensureSqliteColumn(db, "orders", "review_nudge_sent_at", "TEXT");
+  ensureSqliteColumn(db, "orders", "review_nudge_due_at", "TEXT");
   db.exec(SQLITE_DESIGN_LINKS);
+  ensureSqliteColumn(db, "design_links", "channel", "TEXT NOT NULL DEFAULT 'messenger'");
+  ensureSqliteColumn(db, "design_links", "initial_quantity", "INTEGER");
+  ensureSqliteColumn(db, "design_links", "bundle_id", "TEXT");
   for (const statement of ORDER_BACKFILL) db.exec(statement);
   db.exec(SQLITE_PAID_AT_BACKFILL);
 }
@@ -255,9 +264,21 @@ async function migratePostgres(pool: Pool) {
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS design_specs JSONB",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS design_preview_png TEXT",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS engraving_details TEXT",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS gift_wrap INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS gift_wrap_price_cents INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS review_nudge_sent_at TIMESTAMPTZ",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS review_nudge_due_at TIMESTAMPTZ",
   ];
   for (const statement of alters) await pool.query(statement);
   await pool.query(POSTGRES_DESIGN_LINKS);
+  const linkAlters = [
+    "ALTER TABLE design_links ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'messenger'",
+    "ALTER TABLE design_links ADD COLUMN IF NOT EXISTS initial_quantity INTEGER",
+    "ALTER TABLE design_links ADD COLUMN IF NOT EXISTS bundle_id TEXT",
+  ];
+  for (const statement of linkAlters) await pool.query(statement);
   for (const statement of ORDER_BACKFILL) await pool.query(statement);
   await pool.query(POSTGRES_PAID_AT_BACKFILL);
 }

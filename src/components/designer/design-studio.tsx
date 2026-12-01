@@ -6,42 +6,63 @@ import { EngravingStage, type StageHandle } from "@/components/designer/engravin
 import { DesignerShell } from "@/components/designer/designer-shell";
 import { drawMotif } from "@/components/designer/draw-motif";
 import { CANVAS_FONT_FAMILY } from "@/app/design/font-loader";
-import {
-  BLANKS,
-  FONT_GROUPS,
-  MOTIF_CATEGORIES,
-  blankBySku,
-  monogramLetter,
-  type Blank,
-} from "@/lib/catalog";
+import { FONT_GROUPS, MOTIF_CATEGORIES, monogramLetter } from "@/lib/catalog";
 import {
   initialLayers,
-  livePriceLabel,
   placementStatus,
   type LayerBox,
 } from "@/lib/design-geometry";
-import type { Order } from "@/lib/types";
+import {
+  BYO_KEY,
+  BYO_MATERIALS,
+  byoBlank,
+  byoMaterial,
+  designerChoices,
+  isKnownDesignItem,
+  resolveChoice,
+  type PublishFlags,
+} from "@/lib/offers";
+import { designTotalLabel, designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
+import type { ByoMaterial, Order } from "@/lib/types";
 
 export function DesignStudio({
   customerName,
   preselectedItemId,
+  initialQuantity = 1,
+  publish = { wine: false, slate: false, pet: false },
   token,
   onOrdered,
 }: {
   customerName: string;
   preselectedItemId: string | null;
+  initialQuantity?: number;
+  publish?: PublishFlags;
   token: string;
   onOrdered: (order: Order) => void;
 }) {
-  const starting = blankBySku(preselectedItemId ?? "") ?? BLANKS[0];
-  const seeded = initialLayers(starting);
-  const [sku, setSku] = useState(starting.sku);
+  const [byoWidth, setByoWidth] = useState("100");
+  const [byoHeight, setByoHeight] = useState("80");
+  const [byoMaterialId, setByoMaterialId] = useState<ByoMaterial>("wood");
+  const [byoDescription, setByoDescription] = useState("");
+  const [itemPhoto, setItemPhoto] = useState<HTMLImageElement | null>(null);
+  const surface = byoMaterial(byoMaterialId) ?? BYO_MATERIALS[0];
+  const byoWidthMm = clampMm(byoWidth, 100);
+  const byoHeightMm = clampMm(byoHeight, 80);
+  const byoCanvas = byoBlank(byoWidthMm, byoHeightMm, surface.etch);
+  const startingKey =
+    preselectedItemId && isKnownDesignItem(preselectedItemId) ? preselectedItemId : "QE-WG-1";
+  const starting = resolveChoice(startingKey, byoCanvas);
+  const seeded = initialLayers(starting.blank);
+  const [choiceKey, setChoiceKey] = useState(starting.key);
   const [text, setText] = useState("");
   const [fontId, setFontId] = useState("great-vibes");
   const [motifId, setMotifId] = useState<string | null>("hearts");
   const [threshold, setThreshold] = useState(150);
   const [customImage, setCustomImage] = useState<HTMLImageElement | null>(null);
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState(Math.min(24, Math.max(1, initialQuantity)));
+  const [giftWrap, setGiftWrap] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewPng, setReviewPng] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [name, setName] = useState(customerName);
   const [guides, setGuides] = useState(true);
@@ -52,7 +73,10 @@ export function DesignStudio({
   const [saving, setSaving] = useState(false);
   const stageRef = useRef<StageHandle>(null);
 
-  const blank = blankBySku(sku) ?? BLANKS[0];
+  const choice = resolveChoice(choiceKey, byoCanvas);
+  const blank = choice.blank;
+  const choices = designerChoices(publish, byoCanvas);
+  const visibleChoices = choices.some((item) => item.key === choice.key) ? choices : [choice, ...choices];
   const fontFamily = CANVAS_FONT_FAMILY[fontId] ?? "serif";
   const customMask = useMemo(() => {
     if (!customImage || typeof document === "undefined") return null;
@@ -63,14 +87,46 @@ export function DesignStudio({
     text.trim() ? textLayer : null,
     motifId ? motifLayer : null,
   );
-  const price = livePriceLabel(blank.priceCents, quantity);
+  const price = designTotalLabel(choice.unitCents, quantity, giftWrap, choice.quoteLabel);
+  const totals = designTotals(choice.unitCents, quantity, giftWrap);
   const canSubmit = Boolean(text.trim() || (motifId && (motifId !== "custom" || customMask)));
 
-  function chooseBlank(next: Blank) {
-    const layers = initialLayers(next);
-    setSku(next.sku);
+  function selectChoice(key: string) {
+    const next = resolveChoice(key, byoCanvas);
+    const layers = initialLayers(next.blank);
+    setChoiceKey(next.key);
     setTextLayer(layers.text);
     setMotifLayer(layers.motif);
+  }
+
+  function commitEngravable() {
+    const width = clampMm(byoWidth, 100);
+    const height = clampMm(byoHeight, 80);
+    setByoWidth(String(width));
+    setByoHeight(String(height));
+    if (choiceKey === BYO_KEY) {
+      const layers = initialLayers(byoBlank(width, height, surface.etch));
+      setTextLayer(layers.text);
+      setMotifLayer(layers.motif);
+    }
+  }
+
+  function onItemPhoto(file: File | undefined) {
+    setError(null);
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Upload a PNG, JPG, or other image file.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => setItemPhoto(image);
+      image.onerror = () => setError("That image could not be read.");
+      image.src = String(reader.result ?? "");
+    };
+    reader.onerror = () => setError("That image could not be read.");
+    reader.readAsDataURL(file);
   }
 
   async function onUpload(file: File | undefined) {
@@ -99,31 +155,70 @@ export function DesignStudio({
     reader.readAsDataURL(file);
   }
 
-  async function proceed() {
+  function payload(previewPng: string) {
+    return {
+      customerName: name.trim() || customerName,
+      itemSku: choice.kind === "byo" ? null : choice.orderSku,
+      bundleId: choice.bundle?.id ?? null,
+      byo:
+        choice.kind === "byo"
+          ? {
+              description: byoDescription.trim(),
+              material: surface.id,
+              engravableWidthMm: byoWidthMm,
+              engravableHeightMm: byoHeightMm,
+              photoAttached: Boolean(itemPhoto),
+            }
+          : null,
+      giftWrap,
+      text,
+      fontId,
+      motifId,
+      etchThreshold: motifId === "custom" ? threshold : null,
+      layout: {
+        text: text.trim() ? textLayer : null,
+        motif: motifId ? motifLayer : null,
+      },
+      customerNote: note.trim() || null,
+      quantity,
+      previewPng,
+    };
+  }
+
+  async function openReview() {
     if (!canSubmit || saving) return;
+    if (!(name.trim() || customerName.trim())) {
+      setError("Enter your name so we can label the order.");
+      return;
+    }
+    if (choice.kind === "byo" && !byoDescription.trim()) {
+      setError("Describe the item you are bringing in.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
       const previewPng = await stageRef.current?.exportPng();
       if (!previewPng) throw new Error("Preview failed");
+      setReviewPng(previewPng);
+      setReviewing(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Preview failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function proceed() {
+    if (!canSubmit || saving || !reviewPng) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const previewPng = reviewPng;
       const response = await fetch(`/api/design/${token}/submit`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          customerName: name.trim() || customerName,
-          itemSku: blank.sku,
-          text,
-          fontId,
-          motifId,
-          etchThreshold: motifId === "custom" ? threshold : null,
-          layout: {
-            text: text.trim() ? textLayer : null,
-            motif: motifId ? motifLayer : null,
-          },
-          customerNote: note.trim() || null,
-          quantity,
-          previewPng,
-        }),
+        body: JSON.stringify(payload(previewPng)),
       });
       const body = (await response.json().catch(() => null)) as
         | { order?: Order; error?: string; state?: string }
@@ -163,32 +258,117 @@ export function DesignStudio({
 
       <section className="mt-4" aria-label="Choose a piece">
         <h2 className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Choose a piece</h2>
-        <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-          {BLANKS.map((item) => {
-            const active = item.sku === blank.sku;
-            const priceLabel = item.priceCents == null ? "Quote" : `$${item.priceCents / 100}`;
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {visibleChoices.map((item) => {
+            const active = item.key === choice.key;
             return (
               <button
-                key={item.sku}
+                key={item.key}
                 type="button"
-                onClick={() => chooseBlank(item)}
-                className={`min-w-[9.5rem] rounded-xl border px-3 py-2 text-left ${
+                onClick={() => selectChoice(item.key)}
+                className={`min-h-11 rounded-xl border px-3 py-2 text-left ${
                   active ? "border-[#f2af48] bg-[#f2af48]/10" : "border-[#eccd8c]/20 bg-[#211912]"
                 }`}
               >
                 <span className="block text-sm font-medium">{item.name}</span>
                 <span className="mt-0.5 block text-xs text-[#eccd8c]">
-                  {item.detail} - {priceLabel}
+                  {item.detail} - {item.priceLabel}
                 </span>
               </button>
             );
           })}
         </div>
         <p className="mt-2 text-xs text-[#eccd8c]">
-          {blank.sku} | Face {blank.faceWidthMm} x {blank.faceHeightMm} mm | Safe area {blank.safeWidthMm} x{" "}
-          {blank.safeHeightMm} mm
+          {choice.kind === "byo" ? "Your Own Item" : choice.orderSku ?? choice.name} | Face {blank.faceWidthMm} x{" "}
+          {blank.faceHeightMm} mm | Safe area {blank.safeWidthMm} x {blank.safeHeightMm} mm
         </p>
+        {choice.note ? <p className="mt-2 text-xs leading-5 text-[#eccd8c]">{choice.note}</p> : null}
       </section>
+
+      {choice.kind === "byo" ? (
+        <section className="mt-4 rounded-2xl border border-[#eccd8c]/25 bg-[#211912] p-3" aria-label="Your item">
+          <p className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Your item</p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <label className="text-sm font-medium" htmlFor="byo-photo">
+              Upload item photo
+              <input
+                id="byo-photo"
+                type="file"
+                accept="image/*"
+                className="mt-2 block w-full text-xs text-[#eccd8c]"
+                onChange={(event) => onItemPhoto(event.target.files?.[0])}
+              />
+            </label>
+            <button
+              type="button"
+              className="min-h-11 rounded-xl border border-[#eccd8c]/30 px-3 text-sm"
+              onClick={() => setItemPhoto(null)}
+            >
+              Clear photo
+            </button>
+          </div>
+          <p className="mt-2 text-xs leading-5 text-[#eccd8c]">
+            {itemPhoto
+              ? "Your photo is on the preview. Guides and engraving sit on top."
+              : "No photo yet - a placeholder blank is shown so you can lay out the design."}
+          </p>
+          <p className="mt-4 text-sm font-medium">Material / surface type</p>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {BYO_MATERIALS.map((material) => (
+              <button
+                key={material.id}
+                type="button"
+                onClick={() => setByoMaterialId(material.id)}
+                className={`min-h-11 rounded-xl border px-2 text-sm ${
+                  byoMaterialId === material.id ? "border-[#f2af48] bg-[#f2af48]/15" : "border-[#eccd8c]/25"
+                }`}
+              >
+                {material.label}
+              </button>
+            ))}
+          </div>
+          <label className="mt-4 block text-sm font-medium" htmlFor="byo-description">
+            Item description
+            <input
+              id="byo-description"
+              value={byoDescription}
+              maxLength={160}
+              onChange={(event) => setByoDescription(event.target.value)}
+              placeholder="e.g. Stanley tumbler, heirloom timber box, leather wallet"
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#eccd8c]/25 bg-[#140e0a] px-3 outline-none focus:border-[#f2af48]"
+            />
+          </label>
+          <p className="mt-4 text-sm font-medium">Approximate engravable area</p>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="text-xs text-[#eccd8c]" htmlFor="byo-width">
+              Width (mm)
+              <input
+                id="byo-width"
+                type="number"
+                min={15}
+                max={400}
+                value={byoWidth}
+                onChange={(event) => setByoWidth(event.target.value)}
+                onBlur={commitEngravable}
+                className="mt-1 h-11 w-full rounded-xl border border-[#eccd8c]/25 bg-[#140e0a] px-3 text-base text-[#f6efe4] outline-none focus:border-[#f2af48]"
+              />
+            </label>
+            <label className="text-xs text-[#eccd8c]" htmlFor="byo-height">
+              Height (mm)
+              <input
+                id="byo-height"
+                type="number"
+                min={15}
+                max={400}
+                value={byoHeight}
+                onChange={(event) => setByoHeight(event.target.value)}
+                onBlur={commitEngravable}
+                className="mt-1 h-11 w-full rounded-xl border border-[#eccd8c]/25 bg-[#140e0a] px-3 text-base text-[#f6efe4] outline-none focus:border-[#f2af48]"
+              />
+            </label>
+          </div>
+        </section>
+      ) : null}
 
       <section className="mt-4 overflow-hidden rounded-2xl border border-[#eccd8c]/25 bg-[#211912] p-2">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
@@ -216,6 +396,7 @@ export function DesignStudio({
         <EngravingStage
           ref={stageRef}
           blank={blank}
+          itemPhoto={choice.kind === "byo" ? itemPhoto : null}
           text={text}
           fontFamily={fontFamily}
           motifId={motifId}
@@ -386,7 +567,7 @@ export function DesignStudio({
               -
             </button>
             <span className="font-semibold tabular-nums">{quantity}</span>
-            <button type="button" className="h-8 w-8 rounded-lg text-lg" aria-label="Increase quantity" onClick={() => setQuantity((value) => Math.min(99, value + 1))}>
+            <button type="button" className="h-8 w-8 rounded-lg text-lg" aria-label="Increase quantity" onClick={() => setQuantity((value) => Math.min(24, value + 1))}>
               +
             </button>
           </div>
@@ -412,19 +593,183 @@ export function DesignStudio({
         </p>
       ) : null}
 
+      <div
+        className={`mt-4 rounded-2xl border p-3 ${
+          giftWrap ? "border-[#f2af48] bg-[#f2af48]/10" : "border-[#eccd8c]/20 bg-[#211912]"
+        }`}
+      >
+        <label className="flex min-h-12 cursor-pointer items-center gap-3">
+          <input
+            type="checkbox"
+            className="peer sr-only"
+            checked={giftWrap}
+            onChange={(event) => setGiftWrap(event.target.checked)}
+          />
+          <span
+            aria-hidden="true"
+            className={`relative h-7 w-12 shrink-0 rounded-full transition ${giftWrap ? "bg-[#f2af48]" : "bg-[#2f2721]"}`}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-[#140e0a] transition ${giftWrap ? "translate-x-5" : ""}`}
+            />
+          </span>
+          <span>
+            <span className="block text-sm font-semibold">Add gift-ready wrap - +$7 AUD</span>
+            <span className="mt-0.5 block text-xs text-[#eccd8c]">Kraft box, tissue wrap and twine - ready to hand over</span>
+          </span>
+        </label>
+        {giftWrap ? (
+          <div className="mt-3 space-y-1 text-sm">
+            <p className="flex justify-between">
+              <span>Item</span>
+              <span>{totals.itemTotalCents == null ? choice.quoteLabel : `$${(totals.itemTotalCents / 100).toFixed(2)}`}</span>
+            </p>
+            <p className="flex justify-between">
+              <span>Gift-ready wrap</span>
+              <span>$7.00</span>
+            </p>
+            <p className="flex justify-between font-semibold text-[#f2af48]">
+              <span>Total</span>
+              <span>{price}</span>
+            </p>
+          </div>
+        ) : null}
+      </div>
+
       <div className="sticky bottom-0 -mx-4 mt-5 border-t border-[#eccd8c]/20 bg-[#140e0a]/95 px-4 py-3 backdrop-blur">
         <p className="text-sm font-medium text-[#f2af48]">{price}</p>
         <button
           type="button"
           disabled={!canSubmit || saving}
-          onClick={() => void proceed()}
+          onClick={() => void openReview()}
           className="mt-2 h-12 w-full rounded-xl bg-[#f2af48] text-base font-semibold text-[#211912] disabled:opacity-50"
         >
-          {saving ? "Sending..." : "Proceed with Order"}
+          {saving ? "Preparing..." : "Review and Send"}
         </button>
       </div>
+
+      {reviewing && reviewPng ? (
+        <ReviewPanel
+          png={reviewPng}
+          price={price}
+          giftWrap={giftWrap}
+          guide={priceGuideLine(choice.unitCents, quantity, giftWrap, choice.quoteLabel)}
+          block={messengerHandoffBlock({
+            customerName: name.trim() || customerName || "there",
+            itemLine:
+              choice.kind === "byo"
+                ? `Your Own Item - ${choice.note ?? "Customer-supplied item (BYO) - Quote & drop-off in Mildura"}`
+                : `${choice.name}${choice.orderSku ? ` (${choice.orderSku})` : ""}`,
+            quantity,
+            unitCents: choice.unitCents,
+            giftWrap,
+            quoteLabel: choice.quoteLabel,
+            text,
+            fontLabel: fontId,
+            motifLabel: motifId,
+            textLayout: null,
+            motifLayout: null,
+            safeArea: `${blank.safeWidthMm} x ${blank.safeHeightMm} mm`,
+            faceSize: `${blank.faceWidthMm} x ${blank.faceHeightMm} mm`,
+            safeAreaStatus: status,
+            customerNote: note.trim() || null,
+            byo:
+              choice.kind === "byo"
+                ? {
+                    customerSupplied: true,
+                    flag: choice.note ?? "",
+                    description: byoDescription.trim(),
+                    material: surface.id,
+                    materialLabel: surface.label,
+                    photoAttached: Boolean(itemPhoto),
+                    engravableMm: { width: byoWidthMm, height: byoHeightMm },
+                  }
+                : null,
+          })}
+          saving={saving}
+          onBack={() => setReviewing(false)}
+          onSend={() => void proceed()}
+        />
+      ) : null}
     </DesignerShell>
   );
+}
+
+function ReviewPanel({
+  png,
+  price,
+  giftWrap,
+  guide,
+  block,
+  saving,
+  onBack,
+  onSend,
+}: {
+  png: string;
+  price: string;
+  giftWrap: boolean;
+  guide: string;
+  block: string;
+  saving: boolean;
+  onBack: () => void;
+  onSend: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#140e0a]/95 px-4 py-6">
+      <div className="mx-auto w-full max-w-lg rounded-3xl border border-[#eccd8c]/25 bg-[#241b14] p-4">
+        <p className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Order summary</p>
+        <h2 className="mt-1 font-display text-3xl">Ready for Messenger</h2>
+        <p className="mt-2 text-sm leading-6 text-[#eccd8c]">Check the preview and layout, then send the order.</p>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={png} alt="Engraving preview" className="mt-4 w-full rounded-xl bg-[#140e0a]" />
+        <p className="mt-4 text-sm">
+          <span className="text-[#eccd8c]">Gift wrap: </span>
+          {giftWrap ? "Yes - +$7 AUD" : "No"}
+        </p>
+        <p className="mt-1 text-sm">
+          <span className="text-[#eccd8c]">Price guide: </span>
+          {guide}
+        </p>
+        <p className="mt-1 font-semibold text-[#f2af48]">{price}</p>
+        <label className="mt-4 block text-[11px] font-medium tracking-[0.16em] text-[#eccd8c] uppercase" htmlFor="messenger-block">
+          Messenger message
+          <textarea id="messenger-block" readOnly value={block} rows={8} className="mt-2 w-full rounded-xl border border-[#eccd8c]/20 bg-[#140e0a] p-3 text-sm normal-case tracking-normal text-[#f6efe4]" />
+        </label>
+        <button
+          type="button"
+          className="mt-3 h-12 w-full rounded-xl bg-[#f2af48] text-base font-bold text-[#140e0a]"
+          onClick={() => {
+            void navigator.clipboard.writeText(block).then(() => {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            });
+          }}
+        >
+          {copied ? "Copied" : "Copy order details"}
+        </button>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <button type="button" className="min-h-11 rounded-xl border border-[#eccd8c]/30 text-sm" onClick={onBack}>
+            Back to designer
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onSend}
+            className="min-h-11 rounded-xl border border-[#f2af48] text-sm font-semibold text-[#f2af48] disabled:opacity-50"
+          >
+            {saving ? "Sending..." : "Submit to Order Tracker"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function clampMm(value: string, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(400, Math.max(15, Math.round(parsed)));
 }
 
 function chip(active: boolean): string {

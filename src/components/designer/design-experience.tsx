@@ -39,6 +39,8 @@ export function DesignExperience({ token }: { token: string }) {
         token={token}
         customerName={view.customerName}
         preselectedItemId={view.preselectedItemId}
+        initialQuantity={view.initialQuantity}
+        publish={view.publish}
         onOrdered={setOrdered}
       />
     );

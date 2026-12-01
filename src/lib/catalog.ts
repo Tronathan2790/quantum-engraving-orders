@@ -1,4 +1,4 @@
-export type EtchMode = "frosted-glass" | "char-wood" | "silver-reveal";
+export type EtchMode = "frosted-glass" | "char-wood" | "silver-reveal" | "leather" | "acrylic" | "other";
 
 export type Blank = {
   sku: string;

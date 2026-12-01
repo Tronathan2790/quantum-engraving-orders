@@ -22,6 +22,7 @@ type SessionInfo = {
   apiKeyConfigured: boolean;
   webhookConfigured: boolean;
   sessionSecretConfigured: boolean;
+  reviewNudgeDelayHours?: number;
 };
 
 const emptySummary = { pending: 0, completedToday: 0, awaitingPayment: 0, revenueAud: 0 };
@@ -301,6 +302,7 @@ export function Dashboard() {
                 order={order}
                 fresh={freshIds.includes(order.id)}
                 webhookConfigured={session?.webhookConfigured ?? false}
+                reviewNudgeDelayHours={session?.reviewNudgeDelayHours ?? 3}
                 onUnauthorized={goToLogin}
                 onBusy={(busy) => {
                   inflight.current += busy ? 1 : -1;

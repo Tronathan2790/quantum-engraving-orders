@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 
 import { getDb, type Sql } from "@/lib/db";
-import type { DesignSpecs, Order, OrderRow, OrderStatus, PayIdStatus, PaymentStatus } from "@/lib/types";
+import { reviewNudgeDelayHours } from "@/lib/reviews";
+import type { DesignSpecs, Order, OrderChannel, OrderRow, OrderStatus, PayIdStatus, PaymentStatus } from "@/lib/types";
 import type { CreateOrderInput, UpdateOrderInput } from "@/lib/validation";
-import { deliverCompletionWebhook } from "@/lib/webhook";
+import { deliverCompletionWebhook, deliverReviewNudge } from "@/lib/webhook";
 
 export class OrderNotFoundError extends Error {
   constructor() {
@@ -68,6 +69,12 @@ function mapOrder(row: OrderRow): Order {
     designSpecs: parseDesignSpecs(row.design_specs),
     designPreviewPng: row.design_preview_png == null ? null : String(row.design_preview_png),
     engravingDetails: row.engraving_details == null ? null : String(row.engraving_details),
+    giftWrap: row.gift_wrap === true || Number(row.gift_wrap ?? 0) === 1,
+    giftWrapPriceAud: Number(row.gift_wrap_price_cents ?? 0) / 100,
+    channel: row.channel === "website" || row.channel === "messenger" ? row.channel : null,
+    customerEmail: row.customer_email == null || row.customer_email === "" ? null : String(row.customer_email),
+    reviewNudgeSentAt: asIso(row.review_nudge_sent_at),
+    reviewNudgeDueAt: asIso(row.review_nudge_due_at),
     status: row.status,
     pickupNote: row.pickup_note == null ? null : String(row.pickup_note),
     webhookStatus: row.webhook_status == null ? null : row.webhook_status,
@@ -104,6 +111,10 @@ type InsertOrderFields = {
   designSpecs: DesignSpecs | null;
   designPreviewPng: string | null;
   engravingDetails: string | null;
+  giftWrap?: boolean;
+  giftWrapPriceCents?: number;
+  channel?: OrderChannel | null;
+  customerEmail?: string | null;
 };
 
 export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<string> {
@@ -123,14 +134,16 @@ export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<s
       payment_status, status, pickup_note, webhook_status, webhook_error,
       created_at, updated_at, completed_at,
       payment_reference, payid_status, amount_due_cents, paid_at,
-      design_specs, design_preview_png, engraving_details
+      design_specs, design_preview_png, engraving_details,
+      gift_wrap, gift_wrap_price_cents, channel, customer_email
     ) VALUES (
       ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, 'pending', NULL, NULL, NULL,
       ?, ?, NULL,
       ?, ?, ?, ?,
-      ?, ?, ?
+      ?, ?, ?,
+      ?, ?, ?, ?
     )`,
     [
       id,
@@ -154,12 +167,17 @@ export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<s
       fields.designSpecs ? JSON.stringify(fields.designSpecs) : null,
       fields.designPreviewPng,
       fields.engravingDetails,
+      fields.giftWrap ? 1 : 0,
+      fields.giftWrapPriceCents ?? 0,
+      fields.channel ?? null,
+      fields.customerEmail ?? null,
     ],
   );
   return id;
 }
 
 export async function listOrders(status?: OrderStatus): Promise<Order[]> {
+  await dispatchDueReviewNudges();
   const db = await getDb();
   const rows = status
     ? await db.all<OrderRow>(
@@ -251,6 +269,10 @@ export async function updateOrder(id: string, patch: UpdateOrderInput): Promise<
   if (patch.notes !== undefined) set("notes", patch.notes);
   if (patch.pickupNote !== undefined) set("pickup_note", patch.pickupNote);
   if (becomingComplete) set("completed_at", now);
+  if (becomingComplete && patch.scheduleReviewNudge) {
+    const due = new Date(Date.now() + reviewNudgeDelayHours() * 60 * 60 * 1000).toISOString();
+    set("review_nudge_due_at", due);
+  }
   if (leavingComplete) {
     set("completed_at", null);
     set("webhook_status", null);
@@ -268,6 +290,80 @@ export async function updateOrder(id: string, patch: UpdateOrderInput): Promise<
 
 export async function setPayIdStatus(id: string, payIdStatus: PayIdStatus): Promise<Order> {
   return updateOrder(id, { payIdStatus });
+}
+
+export async function dispatchDueReviewNudges(now = new Date()): Promise<number> {
+  const db = await getDb();
+  const rows = await db.all<{ id: string }>(
+    `SELECT id FROM orders
+     WHERE status = 'completed'
+       AND review_nudge_sent_at IS NULL
+       AND review_nudge_due_at IS NOT NULL
+       AND review_nudge_due_at <= ?`,
+    [now.toISOString()],
+  );
+  let sent = 0;
+  for (const row of rows) {
+    try {
+      const order = await sendReviewNudge(String(row.id), { resend: false });
+      if (order.reviewNudgeSentAt) sent += 1;
+    } catch (error) {
+      if (error instanceof OrderConflictError) {
+        await db.run("UPDATE orders SET review_nudge_due_at = NULL WHERE id = ? AND review_nudge_sent_at IS NULL", [
+          row.id,
+        ]);
+      }
+    }
+  }
+  return sent;
+}
+
+export async function sendReviewNudge(id: string, options: { resend?: boolean } = {}): Promise<Order> {
+  const db = await getDb();
+  const existing = await findOrder(db, id);
+  if (!existing) throw new OrderNotFoundError();
+  if (existing.status !== "completed") {
+    throw new OrderConflictError("Review nudges are sent after the order is marked completed");
+  }
+  const hasChannel = Boolean(existing.customerPsid || existing.messengerThreadId || existing.customerEmail);
+  if (!hasChannel) {
+    throw new OrderConflictError("This order has no Messenger id and no email");
+  }
+  if (existing.reviewNudgeSentAt && !options.resend) return existing;
+
+  const now = new Date().toISOString();
+  if (!options.resend) {
+    const claimed = await db.get<{ id: string }>(
+      `UPDATE orders
+       SET review_nudge_sent_at = ?, review_nudge_due_at = NULL, updated_at = ?
+       WHERE id = ? AND review_nudge_sent_at IS NULL
+       RETURNING id`,
+      [now, now, id],
+    );
+    if (!claimed) {
+      const current = await findOrder(db, id);
+      if (!current) throw new OrderNotFoundError();
+      return current;
+    }
+  } else {
+    await db.run(
+      "UPDATE orders SET review_nudge_sent_at = ?, review_nudge_due_at = NULL, updated_at = ? WHERE id = ?",
+      [now, now, id],
+    );
+  }
+
+  const claimedOrder = await findOrder(db, id);
+  if (!claimedOrder) throw new OrderNotFoundError();
+  const delivery = await deliverReviewNudge(claimedOrder);
+  if (delivery.webhookStatus === "failed") {
+    if (!options.resend) {
+      await db.run("UPDATE orders SET review_nudge_sent_at = NULL, updated_at = ? WHERE id = ?", [now, id]);
+    }
+    throw new OrderConflictError(delivery.webhookError ?? "Review nudge failed");
+  }
+  const updated = await findOrder(db, id);
+  if (!updated) throw new OrderNotFoundError();
+  return updated;
 }
 
 export async function retryCompletionWebhook(id: string): Promise<Order> {

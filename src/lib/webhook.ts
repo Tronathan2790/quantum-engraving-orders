@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 
+import { googleReviewUrl, orderHasReviewChannel, reviewEmail, reviewMessengerText } from "@/lib/reviews";
 import type { Order, WebhookStatus } from "@/lib/types";
 
 export type WebhookDelivery = {
@@ -108,12 +109,46 @@ async function postSignedBody(rawBody: string): Promise<WebhookDelivery> {
   }
 }
 
-export async function deliverDesignerWebhook(order: DesignerWebhookOrder): Promise<WebhookDelivery> {
-  return postSignedBody(JSON.stringify(designerCreatedPayload(order)));
+export async function deliverDesignerWebhook(
+  order: DesignerWebhookOrder,
+  handoff?: unknown,
+): Promise<WebhookDelivery> {
+  const payload = designerCreatedPayload(order);
+  return postSignedBody(JSON.stringify(handoff ? { ...payload, handoff } : payload));
 }
 
 export async function deliverCompletionWebhook(order: Order): Promise<WebhookDelivery> {
   return postSignedBody(JSON.stringify(completionPayload(order)));
+}
+
+export function reviewNudgePayload(order: Order) {
+  const googleUrl = googleReviewUrl();
+  const messenger = Boolean(order.customerPsid || order.messengerThreadId);
+  const email = order.customerEmail
+    ? reviewEmail({ customerName: order.customerName, orderRef: order.orderNumber, googleUrl })
+    : null;
+  return {
+    event: "order.review_nudge" as const,
+    order: {
+      id: order.id,
+      orderNumber: order.orderNumber,
+      customerName: order.customerName,
+      customerPsid: order.customerPsid,
+      messengerThreadId: order.messengerThreadId,
+      customerEmail: order.customerEmail,
+    },
+    messengerText: messenger
+      ? reviewMessengerText({ customerName: order.customerName, orderRef: order.orderNumber, googleUrl })
+      : null,
+    email,
+  };
+}
+
+export async function deliverReviewNudge(order: Order): Promise<WebhookDelivery> {
+  if (!orderHasReviewChannel(order)) {
+    return { webhookStatus: "failed", webhookError: "No Messenger id and no email" };
+  }
+  return postSignedBody(JSON.stringify(reviewNudgePayload(order)));
 }
 
 export type MessengerAttachment = {

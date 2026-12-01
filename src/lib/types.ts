@@ -10,6 +10,28 @@ export type WebhookStatus = "sent" | "failed" | "not_configured";
 
 export type SafeAreaStatus = "inside" | "outside";
 
+export type OrderChannel = "website" | "messenger";
+
+export type ByoMaterial = "wood" | "coat" | "glass" | "leather" | "acrylic" | "other";
+
+export type ByoDetails = {
+  customerSupplied: true;
+  flag: string;
+  description: string;
+  material: ByoMaterial;
+  materialLabel: string;
+  photoAttached: boolean;
+  engravableMm: { width: number; height: number };
+};
+
+export type BundleDetails = {
+  id: string;
+  name: string;
+  priceAud: number;
+  separateTotalAud: number;
+  contents: Array<{ sku: string; name: string; qty: number; rrpAud: number }>;
+};
+
 export type MmLayout = {
   cxMm: number;
   cyMm: number;
@@ -29,6 +51,10 @@ export type DesignSpecs = {
   };
   safeAreaStatus: SafeAreaStatus;
   customerNote: string | null;
+  giftWrap?: boolean;
+  giftWrapPriceAud?: number;
+  byo?: ByoDetails | null;
+  bundle?: BundleDetails | null;
 };
 
 export type Order = {
@@ -51,6 +77,12 @@ export type Order = {
   designSpecs: DesignSpecs | null;
   designPreviewPng: string | null;
   engravingDetails: string | null;
+  giftWrap: boolean;
+  giftWrapPriceAud: number;
+  channel: OrderChannel | null;
+  customerEmail: string | null;
+  reviewNudgeSentAt: string | null;
+  reviewNudgeDueAt: string | null;
   status: OrderStatus;
   pickupNote: string | null;
   webhookStatus: WebhookStatus | null;
@@ -80,6 +112,12 @@ export type OrderRow = {
   design_specs: unknown;
   design_preview_png: string | null;
   engraving_details: string | null;
+  gift_wrap?: number | boolean | null;
+  gift_wrap_price_cents?: number | string | null;
+  channel?: string | null;
+  customer_email?: string | null;
+  review_nudge_sent_at?: unknown;
+  review_nudge_due_at?: unknown;
   status: OrderStatus;
   pickup_note: string | null;
   webhook_status: WebhookStatus | null;

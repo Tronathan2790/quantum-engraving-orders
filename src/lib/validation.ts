@@ -38,6 +38,7 @@ export const updateOrderSchema = z
     payIdStatus: payIdStatusSchema.optional(),
     notes: optionalText(2000),
     pickupNote: optionalText(500),
+    scheduleReviewNudge: z.boolean().optional(),
   })
   .refine(
     (value) =>
@@ -45,7 +46,8 @@ export const updateOrderSchema = z
       value.paymentStatus !== undefined ||
       value.payIdStatus !== undefined ||
       value.notes !== undefined ||
-      value.pickupNote !== undefined,
+      value.pickupNote !== undefined ||
+      value.scheduleReviewNudge !== undefined,
     { message: "Provide at least one field to update" },
   );
 
@@ -65,9 +67,20 @@ export const createDesignLinkSchema = z.object({
   expiresInHours: z.number().finite().min(1).max(24 * 30).optional(),
 });
 
+export const byoSubmitSchema = z.object({
+  description: z.string().trim().min(1).max(160),
+  material: z.enum(["wood", "coat", "glass", "leather", "acrylic", "other"]),
+  engravableWidthMm: z.number().finite().min(15).max(400),
+  engravableHeightMm: z.number().finite().min(15).max(400),
+  photoAttached: z.boolean(),
+});
+
 export const submitDesignSchema = z.object({
   customerName: z.string().trim().min(1).max(120).optional(),
-  itemSku: z.string().trim().min(1).max(80),
+  itemSku: z.string().trim().max(80).nullable().optional(),
+  bundleId: z.string().trim().max(80).nullable().optional(),
+  byo: byoSubmitSchema.nullable().optional(),
+  giftWrap: z.boolean().optional(),
   text: z.string().max(160),
   fontId: z.string().trim().min(1).max(80),
   motifId: z.string().trim().min(1).max(80).nullable().optional(),
@@ -81,6 +94,17 @@ export const submitDesignSchema = z.object({
   previewPng: z.string().min(32).max(520_000),
 });
 
+export const publicDesignSessionSchema = z.object({
+  item: z.string().trim().max(80).nullable().optional(),
+  sku: z.string().trim().max(80).nullable().optional(),
+  qty: z.number().finite().min(1).max(24).optional(),
+  bundle: z.string().trim().max(80).nullable().optional(),
+});
+
+export const reviewNudgeSchema = z.object({
+  resend: z.boolean().optional(),
+});
+
 export const payIdUpdateSchema = z.object({
   paymentStatus: payIdStatusSchema,
 });
@@ -89,4 +113,6 @@ export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type UpdateOrderInput = z.infer<typeof updateOrderSchema>;
 export type CreateDesignLinkInput = z.infer<typeof createDesignLinkSchema>;
 export type SubmitDesignInput = z.infer<typeof submitDesignSchema>;
+export type PublicDesignSessionInput = z.infer<typeof publicDesignSessionSchema>;
+export type ReviewNudgeInput = z.infer<typeof reviewNudgeSchema>;
 export type PayIdUpdateInput = z.infer<typeof payIdUpdateSchema>;

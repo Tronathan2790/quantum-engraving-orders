@@ -8,6 +8,7 @@ import {
   webhookConfigured,
 } from "@/lib/auth";
 import { json } from "@/lib/http";
+import { reviewNudgeDelayHours } from "@/lib/reviews";
 
 export async function GET(request: Request) {
   return json({
@@ -16,5 +17,6 @@ export async function GET(request: Request) {
     apiKeyConfigured: apiKeyConfigured(),
     webhookConfigured: webhookConfigured(),
     sessionSecretConfigured: sessionSecretConfigured(),
+    reviewNudgeDelayHours: reviewNudgeDelayHours(),
   });
 }

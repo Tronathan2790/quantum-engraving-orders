@@ -42,12 +42,16 @@ const ETCH: Record<EtchMode, string> = {
   "frosted-glass": "rgba(255,255,255,0.94)",
   "char-wood": "#f3e2c4",
   "silver-reveal": "#f5f7f8",
+  leather: "#f0d2b0",
+  acrylic: "#f3efe6",
+  other: "#f6f1e7",
 };
 
 export const EngravingStage = forwardRef<
   StageHandle,
   {
     blank: Blank;
+    itemPhoto?: HTMLImageElement | null;
     text: string;
     fontFamily: string;
     motifId: string | null;
@@ -63,6 +67,7 @@ export const EngravingStage = forwardRef<
 >(function EngravingStage(
   {
     blank,
+    itemPhoto = null,
     text,
     fontFamily,
     motifId,
@@ -81,6 +86,7 @@ export const EngravingStage = forwardRef<
   const dragRef = useRef<Drag | null>(null);
   const propsRef = useRef({
     blank,
+    itemPhoto,
     text,
     fontFamily,
     motifId,
@@ -95,6 +101,7 @@ export const EngravingStage = forwardRef<
   });
   propsRef.current = {
     blank,
+    itemPhoto,
     text,
     fontFamily,
     motifId,
@@ -143,6 +150,7 @@ export const EngravingStage = forwardRef<
     };
   }, [
     blank,
+    itemPhoto,
     text,
     fontFamily,
     motifId,
@@ -367,6 +375,7 @@ function localPoint(geom: ReturnType<typeof layerGeometry>, dx: number, dy: numb
 
 type DrawInput = {
   blank: Blank;
+  itemPhoto: HTMLImageElement | null;
   text: string;
   fontFamily: string;
   motifId: string | null;
@@ -388,7 +397,7 @@ function drawStage(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssWidth, cssHeight);
   const face = faceRect(cssWidth, cssHeight, input.blank);
-  drawMaterial(ctx, cssWidth, cssHeight, face, input.blank);
+  drawMaterial(ctx, cssWidth, cssHeight, face, input.blank, input.itemPhoto);
   ctx.save();
   ctx.beginPath();
   ctx.rect(face.x, face.y, face.w, face.h);
@@ -543,6 +552,7 @@ function drawMaterial(
   height: number,
   face: Face,
   blank: Blank,
+  itemPhoto: HTMLImageElement | null,
 ) {
   ctx.fillStyle = "#140e0a";
   ctx.fillRect(0, 0, width, height);
@@ -563,9 +573,34 @@ function drawMaterial(
     ctx.fillStyle = "rgba(255,255,255,0.45)";
     round(ctx, face.x + face.w * 0.12, face.y + 6, face.w * 0.16, face.h - 12, 12);
     ctx.fill();
+    paintItemPhoto(ctx, face, itemPhoto);
     return;
   }
 
+  if (blank.etch === "leather") {
+    ctx.fillStyle = "#4a2a22";
+    round(ctx, x, y, w, h, 16);
+    ctx.fill();
+    paintItemPhoto(ctx, face, itemPhoto);
+    return;
+  }
+  if (blank.etch === "acrylic") {
+    const sheet = ctx.createLinearGradient(face.x, face.y, face.x + face.w, face.y + face.h);
+    sheet.addColorStop(0, "#f7f1e6");
+    sheet.addColorStop(1, "#d9d0c2");
+    ctx.fillStyle = sheet;
+    round(ctx, x, y, w, h, 12);
+    ctx.fill();
+    paintItemPhoto(ctx, face, itemPhoto);
+    return;
+  }
+  if (blank.etch === "other") {
+    ctx.fillStyle = "#2a241e";
+    round(ctx, x, y, w, h, 12);
+    ctx.fill();
+    paintItemPhoto(ctx, face, itemPhoto);
+    return;
+  }
   if (blank.etch === "silver-reveal") {
     const metal = ctx.createLinearGradient(face.x, face.y, face.x + face.w, face.y);
     metal.addColorStop(0, "#2a2e32");
@@ -581,6 +616,7 @@ function drawMaterial(
     ctx.moveTo(face.x + 8, face.y + face.h * 0.22);
     ctx.lineTo(face.x + face.w - 8, face.y + face.h * 0.22);
     ctx.stroke();
+    paintItemPhoto(ctx, face, itemPhoto);
     return;
   }
 
@@ -600,6 +636,25 @@ function drawMaterial(
     ctx.bezierCurveTo(face.x + face.w * 0.3, yy - 3, face.x + face.w * 0.7, yy + 3, face.x + face.w - 6, yy);
     ctx.stroke();
   }
+
+  paintItemPhoto(ctx, face, itemPhoto);
+}
+
+function paintItemPhoto(
+  ctx: CanvasRenderingContext2D,
+  face: Face,
+  itemPhoto: HTMLImageElement | null,
+) {
+  if (!itemPhoto) return;
+  const scale = Math.min(face.w / itemPhoto.width, face.h / itemPhoto.height);
+  const photoW = itemPhoto.width * scale;
+  const photoH = itemPhoto.height * scale;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(face.x, face.y, face.w, face.h);
+  ctx.clip();
+  ctx.drawImage(itemPhoto, face.x + (face.w - photoW) / 2, face.y + (face.h - photoH) / 2, photoW, photoH);
+  ctx.restore();
 }
 
 function round(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
