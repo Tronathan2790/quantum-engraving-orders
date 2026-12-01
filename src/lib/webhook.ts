@@ -69,14 +69,13 @@ export function designerCreatedPayload(order: DesignerWebhookOrder) {
   };
 }
 
-export async function deliverDesignerWebhook(order: DesignerWebhookOrder): Promise<WebhookDelivery> {
+async function postSignedBody(rawBody: string): Promise<WebhookDelivery> {
   const url = process.env.ORDER_COMPLETED_WEBHOOK_URL?.trim();
   if (!url) {
     return { webhookStatus: "not_configured", webhookError: null };
   }
 
   const secret = process.env.ORDER_COMPLETED_WEBHOOK_SECRET?.trim();
-  const rawBody = JSON.stringify(designerCreatedPayload(order));
   const headers = new Headers({
     "content-type": "application/json",
     accept: "application/json",
@@ -109,42 +108,39 @@ export async function deliverDesignerWebhook(order: DesignerWebhookOrder): Promi
   }
 }
 
+export async function deliverDesignerWebhook(order: DesignerWebhookOrder): Promise<WebhookDelivery> {
+  return postSignedBody(JSON.stringify(designerCreatedPayload(order)));
+}
+
 export async function deliverCompletionWebhook(order: Order): Promise<WebhookDelivery> {
-  const url = process.env.ORDER_COMPLETED_WEBHOOK_URL?.trim();
-  if (!url) {
-    return { webhookStatus: "not_configured", webhookError: null };
-  }
+  return postSignedBody(JSON.stringify(completionPayload(order)));
+}
 
-  const secret = process.env.ORDER_COMPLETED_WEBHOOK_SECRET?.trim();
-  const rawBody = JSON.stringify(completionPayload(order));
-  const headers = new Headers({
-    "content-type": "application/json",
-    accept: "application/json",
-    "user-agent": "QuantumEngraving/1.0",
-  });
-  if (secret) {
-    headers.set("X-Webhook-Signature", webhookSignatureHeader(rawBody, secret));
-    headers.set("X-Webhook-Secret", secret);
-  }
+export type MessengerAttachment = {
+  type: string | null;
+  url: string | null;
+};
 
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: rawBody,
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      const detail = text ? `: ${truncate(text)}` : "";
-      return {
-        webhookStatus: "failed",
-        webhookError: truncate(`HTTP ${response.status}${detail}`),
-      };
-    }
-    return { webhookStatus: "sent", webhookError: null };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Webhook request failed";
-    return { webhookStatus: "failed", webhookError: truncate(message) };
-  }
+export type MessengerIncomingMessage = {
+  pageId: string;
+  senderPsid: string;
+  timestamp: number | null;
+  mid: string | null;
+  text: string;
+  attachments: MessengerAttachment[];
+  postbackTitle: string | null;
+  postbackPayload: string | null;
+};
+
+export function messengerIncomingPayload(message: MessengerIncomingMessage) {
+  return {
+    event: "messenger.incoming_message" as const,
+    message,
+  };
+}
+
+export async function deliverMessengerIncoming(
+  message: MessengerIncomingMessage,
+): Promise<WebhookDelivery> {
+  return postSignedBody(JSON.stringify(messengerIncomingPayload(message)));
 }
