@@ -273,12 +273,12 @@ export function choiceForByo(blank: Blank): DesignerChoice {
 export function designerChoices(flags: PublishFlags, byo: Blank): DesignerChoice[] {
   const choices: DesignerChoice[] = BLANKS.filter((blank) => isChoicePublished(blank.sku, flags)).map(choiceForBlank);
   for (const set of CATALOG_SETS) {
-    if (!isVisible(set.visibility, flags)) continue;
+    if (!isChoicePublished(set.sku, flags)) continue;
     const choice = choiceForSet(set);
     if (choice) choices.push(choice);
   }
   for (const bundle of CATALOG_BUNDLES) {
-    if (!isVisible(bundle.visibility, flags)) continue;
+    if (!isChoicePublished(bundle.id, flags)) continue;
     const choice = choiceForBundle(bundle);
     if (choice) choices.push(choice);
   }
@@ -326,9 +326,25 @@ export function isChoicePublished(key: string, flags: PublishFlags = publishFlag
   if (key === "QE-TUM-12") return flags.tumbler;
   if (key.startsWith("QE-SL-") || key.startsWith("QE-TAG-") || key === "QE-KEY-50") return false;
   const set = setBySku(key) ?? setById(key);
-  if (set) return isVisible(set.visibility, flags);
+  if (set) {
+    if (set.visibility === "slate") return false;
+    return isVisible(set.visibility, flags);
+  }
   const bundle = bundleById(key);
-  if (bundle) return isVisible(bundle.visibility, flags);
+  if (bundle) {
+    if (bundle.visibility === "pet") return false;
+    if (
+      bundle.canvasSku.startsWith("QE-SL-") ||
+      bundle.canvasSku.startsWith("QE-TAG-") ||
+      bundle.canvasSku === "QE-KEY-50" ||
+      bundle.contents.some(
+        (item) => item.sku.startsWith("QE-SL-") || item.sku.startsWith("QE-TAG-") || item.sku === "QE-KEY-50",
+      )
+    ) {
+      return false;
+    }
+    return isVisible(bundle.visibility, flags);
+  }
   return Boolean(blankBySku(key));
 }
 

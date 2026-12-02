@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { JobSlip } from "@/components/job-slip";
+import { orderForLine, orderLineCount, parseLineQuery } from "@/lib/order-line";
 import { getOrder } from "@/lib/orders";
 
 export const instant = false;
@@ -17,7 +18,7 @@ export default function JobSlipPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ autoprint?: string }>;
+  searchParams: Promise<{ autoprint?: string; line?: string }>;
 }) {
   return (
     <Suspense fallback={<p className="p-6 text-sm">Opening slip...</p>}>
@@ -31,11 +32,15 @@ async function SlipBody({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ autoprint?: string }>;
+  searchParams: Promise<{ autoprint?: string; line?: string }>;
 }) {
   const { id } = await params;
   const query = await searchParams;
   const order = await getOrder(id);
   if (!order) notFound();
-  return <JobSlip order={order} autoprint={query.autoprint === "1"} />;
+  const selected = parseLineQuery(query.line, orderLineCount(order));
+  if (!selected.ok) notFound();
+  const lineOrder = orderForLine(order, selected.index);
+  if (!lineOrder) notFound();
+  return <JobSlip order={lineOrder} autoprint={query.autoprint === "1"} lineNumber={selected.index + 1} />;
 }

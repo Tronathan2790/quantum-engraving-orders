@@ -22,7 +22,7 @@ import {
 } from "@/lib/offers";
 import { getOrder, insertOrder } from "@/lib/orders";
 import { designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
-import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
+import { hashEngravingArtwork, priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import type { StoredOrderLine } from "@/lib/types";
 import type { ByoDetails, DesignSpecs, Order, OrderChannel } from "@/lib/types";
 import type { CreateDesignLinkInput, PublicDesignSessionInput, SubmitDesignInput } from "@/lib/validation";
@@ -233,8 +233,8 @@ function buildSpecs(input: SubmitDesignInput): {
   } else {
     throw new DesignLinkInputError("Unknown item");
   }
-  if ((choice.kind === "set" || choice.kind === "bundle") && !isChoicePublished(choice.key)) {
-    throw new DesignLinkInputError("That set is not available yet");
+  if (!byo && !isChoicePublished(choice.key)) {
+    throw new DesignLinkInputError("That item is not available yet");
   }
 
   const font = fontById(input.fontId);
@@ -309,13 +309,17 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
   const sources = input.items?.length
     ? input.items.map((line) => ({ ...input, ...line, items: undefined }))
     : [input];
-  const builtLines = sources.map((line, index) => {
+  const builtLines = sources.map((line) => {
     const built = buildSpecs(line);
     const hasUpload = line.motifId === "custom" || line.motifId === "upload";
+    const artworkHash = hashEngravingArtwork(line.engravingArtwork);
+    if (hasUpload && !artworkHash) {
+      throw new DesignLinkInputError("Custom artwork must be a PNG, JPEG, WebP, or GIF image");
+    }
     return {
       built,
       quantity: line.quantity,
-      uploadFingerprint: hasUpload ? line.uploadFingerprint?.trim() || `upload-${index}` : null,
+      uploadFingerprint: artworkHash,
       previewPng: line.previewPng,
     };
   });

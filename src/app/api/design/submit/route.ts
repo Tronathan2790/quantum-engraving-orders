@@ -17,9 +17,13 @@ export async function POST(request: Request) {
     return json({ error: "Invalid design", fields: parsed.error.flatten().fieldErrors }, 400);
   }
 
-  const requested = parsed.data.bundleId || parsed.data.itemSku;
-  if (requested && !parsed.data.byo && !isChoicePublished(requested)) {
-    return json({ error: "That set is not available yet" }, 400);
+  const lines = parsed.data.items?.length ? parsed.data.items : [parsed.data];
+  for (const line of lines) {
+    if (line.byo) continue;
+    const key = line.bundleId || line.itemSku;
+    if (key && !isChoicePublished(key)) {
+      return json({ error: "That item is not available yet" }, 400);
+    }
   }
 
   try {

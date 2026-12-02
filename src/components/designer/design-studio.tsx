@@ -67,6 +67,7 @@ export function DesignStudio({
   const [reviewing, setReviewing] = useState(false);
   const [reviewPng, setReviewPng] = useState<string | null>(null);
   const [uploadFingerprint, setUploadFingerprint] = useState<string | null>(null);
+  const [engravingArtwork, setEngravingArtwork] = useState<string | null>(null);
   const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(null);
   const [tray, setTray] = useState<Array<{ id: string; name: string; total: string; line: Record<string, unknown> }>>([]);
   const [note, setNote] = useState("");
@@ -164,6 +165,7 @@ export function DesignStudio({
         setMotifId("custom");
         setSelected("motif");
         setUploadFingerprint(`${file.name}:${file.size}:${image.width}x${image.height}`);
+        setEngravingArtwork(typeof reader.result === "string" ? reader.result : null);
         const aspect = Math.max(0.05, image.width / Math.max(1, image.height));
         const safe = safeRect(blank);
         const cap = Math.max(8, Math.min(safe.w, safe.h) * 0.6);
@@ -223,6 +225,7 @@ export function DesignStudio({
       quantity,
       previewPng,
       uploadFingerprint,
+      engravingArtwork: motifId === "custom" ? engravingArtwork : null,
     };
   }
 
@@ -312,7 +315,7 @@ export function DesignStudio({
   return (
     <DesignerShell wide>
       <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(440px,1fr)_minmax(380px,460px)] lg:items-start">
-      <div className="lg:sticky lg:top-5 lg:self-start">
+      <div className="sticky top-0 z-20 self-start bg-[#140e0a] lg:top-5">
       <section className="overflow-hidden rounded-2xl border border-[#eccd8c]/25 bg-[#211912] p-2">
         <div className="mb-2 flex justify-end px-1">
           <button type="button" onClick={() => setGuides((value) => !value)} className={chip(guides)}>
@@ -572,6 +575,7 @@ export function DesignStudio({
                       setMotifId(motif.id);
                       setSelected("motif");
                       setUploadFingerprint(null);
+                      setEngravingArtwork(null);
                     }}
                     className={`flex items-center gap-2 rounded-xl border px-2 py-2 text-left text-sm ${
                       motifId === motif.id ? "border-[#f2af48] bg-[#f2af48]/10" : "border-[#eccd8c]/20 bg-[#211912]"

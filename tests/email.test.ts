@@ -410,6 +410,7 @@ describe("transactional email delivery", () => {
     delete process.env.GST_REGISTERED;
     delete process.env.EMAIL_FROM;
     delete process.env.EMAIL_REPLY_TO;
+    process.env.PUBLISH_WINE_GLASS = "true";
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "info").mockImplementation(() => {});
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "msg_test" })));
@@ -420,6 +421,7 @@ describe("transactional email delivery", () => {
     vi.restoreAllMocks();
     delete process.env.RESEND_API_KEY;
     delete process.env.PUBLIC_BASE_URL;
+    delete process.env.PUBLISH_WINE_GLASS;
   });
 
   async function create(overrides: Record<string, unknown> = {}) {

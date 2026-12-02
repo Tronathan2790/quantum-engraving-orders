@@ -116,6 +116,7 @@ export const submitDesignSchema = z.object({
   quantity: z.number().int().min(1).max(24),
   previewPng: z.string().min(32).max(520_000),
   uploadFingerprint: z.string().trim().max(80).nullable().optional(),
+  engravingArtwork: z.string().max(12_000_000).nullable().optional(),
 });
 
 export const orderLineSchema = submitDesignSchema.pick({
@@ -131,6 +132,7 @@ export const orderLineSchema = submitDesignSchema.pick({
   quantity: true,
   previewPng: true,
   uploadFingerprint: true,
+  engravingArtwork: true,
 });
 
 export const submitDesignSchemaWithItems = submitDesignSchema.extend({

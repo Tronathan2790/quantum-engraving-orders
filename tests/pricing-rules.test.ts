@@ -4,12 +4,17 @@ import { initialLayers } from "@/lib/design-geometry";
 import { blankBySku } from "@/lib/catalog";
 import {
   coverageForArea,
+  hashEngravingArtwork,
   priceLine,
   priceOrder,
   trimmedAreaMm2,
   uniqueUploadFeeCents,
   unionArtworkAreaMm2,
 } from "@/lib/pricing-rules";
+
+function artwork(seed: string) {
+  return `data:image/png;base64,${Buffer.from(seed.padEnd(16, "x")).toString("base64")}`;
+}
 
 describe("dynamic pricing", () => {
   it("prices coverage tiers from the trimmed artwork area", () => {
@@ -61,5 +66,35 @@ describe("dynamic pricing", () => {
     expect(order.uploadCents).toBe(1200);
     expect(order.wrapCents).toBe(700);
     expect(order.rangedCents).toBe(4900 + 700 + 4900 + 1200);
+  });
+
+  it("keeps gift wrap on a quote line in a mixed tray", () => {
+    const order = priceOrder([
+      { unitCents: 4900, sku: "QE-BB-L", quantity: 1, areaMm2: 1000, giftWrap: false },
+      { unitCents: null, sku: null, quantity: 1, areaMm2: 1000, giftWrap: true },
+    ]);
+    expect(order.lines[1].lineCents).toBeNull();
+    expect(order.lines[1].wrapCents).toBe(700);
+    expect(order.rangedCents).toBe(5600);
+    expect(order.display).toBe("$56.00 AUD + Quote");
+    expect(order.display).not.toContain("$49.00");
+  });
+
+  it("hashes engraving artwork and ignores a spoofed fingerprint", () => {
+    const first = hashEngravingArtwork(artwork("logo-one"));
+    const second = hashEngravingArtwork(artwork("logo-two"));
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+    expect(second).not.toBe(first);
+    expect(hashEngravingArtwork("spoofed-fingerprint")).toBeNull();
+    const spoofed = priceOrder([
+      { unitCents: 4900, sku: "QE-BB-L", quantity: 1, areaMm2: 1000, giftWrap: false, uploadFingerprint: first },
+      { unitCents: 1500, sku: "QE-MDF3-C1", quantity: 1, areaMm2: 1000, giftWrap: false, uploadFingerprint: second },
+    ]);
+    expect(spoofed.uploadCents).toBe(2400);
+    const reused = priceOrder([
+      { unitCents: 4900, sku: "QE-BB-L", quantity: 1, areaMm2: 1000, giftWrap: false, uploadFingerprint: first },
+      { unitCents: 1500, sku: "QE-MDF3-C1", quantity: 1, areaMm2: 1000, giftWrap: false, uploadFingerprint: first },
+    ]);
+    expect(reused.uploadCents).toBe(1200);
   });
 });

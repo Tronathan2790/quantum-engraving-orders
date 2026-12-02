@@ -1,4 +1,18 @@
+import { createHash } from "node:crypto";
+
 import { layerCorners, type LayerBox } from "@/lib/design-geometry";
+
+const ARTWORK_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
+
+/** SHA-256 of the engraving artwork bytes. Client fingerprints are not accepted. */
+export function hashEngravingArtwork(dataUrl: string | null | undefined): string | null {
+  if (!dataUrl) return null;
+  const match = ARTWORK_DATA_URL.exec(dataUrl.trim());
+  if (!match) return null;
+  const bytes = Buffer.from(match[2], "base64");
+  if (bytes.length < 16 || bytes.length > 8 * 1024 * 1024) return null;
+  return createHash("sha256").update(bytes).digest("hex");
+}
 
 export const UPLOAD_FEE_CENTS = 1200;
 export const GIFT_WRAP_CENTS = 700;
@@ -123,6 +137,12 @@ export function priceLine(input: LinePriceInput): LinePrice {
   return { baseCents, pieces, coverage, coverageCents, wrapCents, lineCents, quote };
 }
 
+/** Known dollars on a line. Quote lines still keep their gift-wrap fee. */
+export function knownLineCents(line: LinePrice): number {
+  if (line.lineCents != null) return line.lineCents;
+  return line.wrapCents;
+}
+
 export type OrderPriceLine = LinePrice & {
   uploadFingerprint: string | null;
 };
@@ -142,12 +162,14 @@ export function priceOrder(lines: Array<LinePriceInput & { uploadFingerprint?: s
   const uploadCents = uniqueUploadFeeCents(priced.map((line) => line.uploadFingerprint));
   const wrapCents = priced.reduce((sum, line) => sum + line.wrapCents, 0);
   const hasQuote = priced.some((line) => line.quote);
-  const rangedBody = priced.reduce((sum, line) => sum + (line.lineCents ?? 0), 0);
-  const rangedCents = rangedBody + uploadCents;
+  const quoteOnly = priced.every((line) => line.quote);
+  const knownBody = priced.reduce((sum, line) => sum + knownLineCents(line), 0);
+  const rangedCents = knownBody + uploadCents;
   const count = lines.length;
   const money = `$${(rangedCents / 100).toFixed(2)} AUD`;
   let display = `${count} items - ${money}`;
-  if (hasQuote && rangedBody === 0 && uploadCents === 0 && wrapCents === 0) display = `${count} items - BYO Quote`;
-  else if (hasQuote) display = `${money} + BYO Quote`;
+  if (quoteOnly && wrapCents === 0 && uploadCents === 0) display = `${count} items - BYO Quote`;
+  else if (quoteOnly) display = `Quote + $${(rangedCents / 100).toFixed(2)} AUD`;
+  else if (hasQuote) display = `${money} + Quote`;
   return { lines: priced, uploadCents, rangedCents, wrapCents, hasQuote, display };
 }

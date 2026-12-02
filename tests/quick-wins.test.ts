@@ -6,6 +6,7 @@ import { POST as createSession } from "@/app/api/design/session/route";
 import { POST as publicSubmit } from "@/app/api/design/submit/route";
 import { POST as createLink } from "@/app/api/design-links/route";
 import { POST as submitDesign } from "@/app/api/design/[token]/submit/route";
+import { GET as exportPng } from "@/app/api/orders/[id]/export/png/route";
 import { GET as exportSvg } from "@/app/api/orders/[id]/export/svg/route";
 import { POST as reviewNudge } from "@/app/api/orders/[id]/review-nudge/route";
 import { PATCH } from "@/app/api/orders/[id]/route";
@@ -15,7 +16,9 @@ import { getDb, resetDbForTests } from "@/lib/db";
 import { renderOrderConfirmation, renderPaidInvoice } from "@/lib/email-render";
 import { resetRateLimitsForTests } from "@/lib/rate-limit";
 import { initialLayers } from "@/lib/design-geometry";
-import { byoBlank, designerChoices, publishFlagsFromEnv } from "@/lib/offers";
+import { byoBlank, designerChoices, isChoicePublished, publishFlagsFromEnv } from "@/lib/offers";
+import { orderForLine, orderLineCount, parseLineQuery } from "@/lib/order-line";
+import { hashEngravingArtwork } from "@/lib/pricing-rules";
 import { designTotals, priceGuideLine } from "@/lib/pricing";
 import { googleReviewUrl, reviewEmail, reviewMessengerText } from "@/lib/reviews";
 import type { Order } from "@/lib/types";
@@ -24,6 +27,10 @@ import { placementStatus } from "@/lib/design-geometry";
 
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function artwork(seed: string) {
+  return `data:image/png;base64,${Buffer.from(seed.padEnd(16, "x")).toString("base64")}`;
+}
 
 function request(path: string, init: RequestInit = {}) {
   return new Request(new URL(path, "http://localhost"), init);
@@ -536,6 +543,88 @@ describe("public design, exports, and review nudges", () => {
     expect(tooMany.status).toBe(400);
   });
 
+  it("rejects unpublished blanks and phase 2 sets on every tray line", async () => {
+    const flagsOn = { wine: true, tumbler: true, slate: true, pet: true };
+    expect(isChoicePublished("QE-WG-1", { ...flagsOn, wine: false })).toBe(false);
+    expect(isChoicePublished("QE-TUM-12", { ...flagsOn, tumbler: false })).toBe(false);
+    expect(isChoicePublished("QE-SL-4", flagsOn)).toBe(false);
+    expect(isChoicePublished("QE-KEY-50", flagsOn)).toBe(false);
+    expect(isChoicePublished("pet-kit", flagsOn)).toBe(false);
+    expect(designerChoices(flagsOn, byoBlank(100, 80, "char-wood")).map((choice) => choice.key)).not.toContain("QE-SL-4");
+
+    const wine = await publicSubmit(
+      request("/api/design/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          designBody({
+            items: [designBody(), designBody({ itemSku: "QE-WG-1" })],
+          }),
+        ),
+      }),
+    );
+    expect(wine.status).toBe(400);
+
+    process.env.PUBLISH_SLATE_SETS = "true";
+    process.env.PUBLISH_PET_KIT = "true";
+    const slate = await publicSubmit(
+      request("/api/design/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(designBody({ items: [designBody(), designBody({ itemSku: "QE-SL-4" })] })),
+      }),
+    );
+    expect(slate.status).toBe(400);
+    const pet = await publicSubmit(
+      request("/api/design/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(designBody({ items: [designBody(), designBody({ bundleId: "pet-kit", itemSku: null })] })),
+      }),
+    );
+    expect(pet.status).toBe(400);
+  });
+
+  it("prices a wrapped BYO line beside a priced board", async () => {
+    const blank = byoBlank(100, 80, "char-wood");
+    const layers = initialLayers(blank);
+    const response = await publicSubmit(
+      request("/api/design/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          designBody({
+            items: [
+              designBody({ giftWrap: false, motifId: null, layout: { text: initialLayers(BLANKS.find((item) => item.sku === "QE-BB-L") ?? BLANKS[0]).text, motif: null }, text: "Board" }),
+              designBody({
+                itemSku: null,
+                giftWrap: true,
+                text: "Bring",
+                motifId: null,
+                layout: { text: layers.text, motif: null },
+                byo: {
+                  description: "Wallet",
+                  material: "leather",
+                  engravableWidthMm: 100,
+                  engravableHeightMm: 80,
+                  photoAttached: true,
+                },
+              }),
+            ],
+          }),
+        ),
+      }),
+    );
+    expect(response.status).toBe(201);
+    const order = ((await response.json()) as { order: Order }).order;
+    expect(order.designSpecs?.pricing?.uploadCents ?? 0).toBe(0);
+    expect(order.amountDueCents).toBe((order.orderItems?.[0].lineCents ?? 0) + 700);
+    expect(order.priceDisplay).toContain("+ Quote");
+    expect(order.priceDisplay).not.toBe("$49.00 AUD");
+    expect(order.orderItems?.[1].giftWrap).toBe(true);
+    expect(order.orderItems?.[1].wrapCents).toBe(700);
+  });
+
   it("persists a multi-item order with separate engravings and one upload fee", async () => {
     const coaster = BLANKS.find((item) => item.sku === "QE-MDF3-C1");
     if (!coaster) throw new Error("missing coaster");
@@ -547,12 +636,18 @@ describe("public design, exports, and review nudges", () => {
         body: JSON.stringify(
           designBody({
             items: [
-              designBody({ giftWrap: true, uploadFingerprint: "logo-a", motifId: "custom" }),
+              designBody({
+                giftWrap: true,
+                uploadFingerprint: "spoofed",
+                motifId: "custom",
+                engravingArtwork: artwork("shared-logo"),
+              }),
               designBody({
                 itemSku: "QE-MDF3-C1",
                 giftWrap: false,
-                uploadFingerprint: "logo-a",
+                uploadFingerprint: "different-spoof",
                 motifId: "custom",
+                engravingArtwork: artwork("shared-logo"),
                 layout: { text: layers.text, motif: layers.motif },
               }),
             ],
@@ -568,5 +663,82 @@ describe("public design, exports, and review nudges", () => {
     expect(order.orderItems?.[0].giftWrap).toBe(true);
     expect(order.orderItems?.[1].giftWrap).toBe(false);
     expect(order.orderItems?.[0].sku).not.toBe(order.orderItems?.[1].sku);
+    expect(hashEngravingArtwork(artwork("shared-logo"))).not.toBe("spoofed");
+
+    const split = await publicSubmit(
+      request("/api/design/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          designBody({
+            items: [
+              designBody({ motifId: "custom", uploadFingerprint: "same-name", engravingArtwork: artwork("logo-one") }),
+              designBody({
+                itemSku: "QE-MDF3-C1",
+                motifId: "custom",
+                uploadFingerprint: "same-name",
+                engravingArtwork: artwork("logo-two"),
+                layout: { text: layers.text, motif: layers.motif },
+              }),
+            ],
+          }),
+        ),
+      }),
+    );
+    expect(split.status).toBe(201);
+    const splitOrder = ((await split.json()) as { order: Order }).order;
+    expect(splitOrder.designSpecs?.pricing?.uploadCents).toBe(2400);
+
+    const confirmation = renderOrderConfirmation(order);
+    const receipt = renderPaidInvoice(order);
+    for (const html of [confirmation.html, receipt.html]) {
+      expect(html).toContain("QE-BB-L");
+      expect(html).toContain("QE-MDF3-C1");
+      expect(html).toContain("Gift wrap");
+      expect(html).toContain("Custom artwork");
+    }
+    expect(confirmation.text).toContain("QE-MDF3-C1");
+    expect(receipt.text).toContain("QE-MDF3-C1");
+
+    const badLine = await exportSvg(
+      request(`/api/orders/${order.id}/export/svg?line=nope`, bearer()),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(badLine.status).toBe(400);
+    const missingLine = await exportSvg(
+      request(`/api/orders/${order.id}/export/svg?line=2`, bearer()),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(missingLine.status).toBe(404);
+    const pngBad = await exportPng(
+      request(`/api/orders/${order.id}/export/png?line=-1`, bearer()),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(pngBad.status).toBe(400);
+    const pngMissing = await exportPng(
+      request(`/api/orders/${order.id}/export/png?line=9`, bearer()),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(pngMissing.status).toBe(404);
+    const second = await exportSvg(
+      request(`/api/orders/${order.id}/export/svg?line=1`, bearer()),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    expect(second.status).toBe(200);
+    expect(second.headers.get("content-disposition")).toContain("line-2");
+
+    expect(parseLineQuery("1.5", orderLineCount(order))).toMatchObject({ ok: false, status: 400 });
+    expect(parseLineQuery("4", orderLineCount(order))).toMatchObject({ ok: false, status: 404 });
+    const slip = orderForLine(order, 1);
+    expect(slip?.itemSku).toBe("QE-MDF3-C1");
+    expect(slip?.giftWrap).toBe(false);
+    expect(slip?.designSpecs?.itemSku).toBe("QE-MDF3-C1");
+    expect(orderForLine(order, 9)).toBeNull();
+  });
+
+  it("keeps the live preview dock sticky on a phone-width layout", () => {
+    const source = readFileSync("src/components/designer/design-studio.tsx", "utf8");
+    expect(source).toContain("sticky top-0 z-20");
+    expect(source).not.toContain("lg:sticky");
   });
 });

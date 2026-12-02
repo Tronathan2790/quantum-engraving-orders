@@ -5,7 +5,15 @@ import { useEffect } from "react";
 import { BYO_FLAG } from "@/lib/pricing";
 import type { Order } from "@/lib/types";
 
-export function JobSlip({ order, autoprint }: { order: Order; autoprint: boolean }) {
+export function JobSlip({
+  order,
+  autoprint,
+  lineNumber = 1,
+}: {
+  order: Order;
+  autoprint: boolean;
+  lineNumber?: number;
+}) {
   const specs = order.designSpecs;
   const byo = specs?.byo ?? null;
   const paid = order.payIdStatus === "paid";
@@ -28,6 +36,7 @@ export function JobSlip({ order, autoprint }: { order: Order; autoprint: boolean
       `}</style>
       <p className="text-xs tracking-[0.14em] uppercase">Quantum Engraving - Mildura workshop</p>
       <h1 className="mt-1 text-2xl">Workshop Job Slip</h1>
+      <p className="mt-1 text-sm">Line {lineNumber}</p>
       <div className="mt-4 flex items-start justify-between gap-4">
         <p className="font-mono text-3xl tabular-nums">{order.orderNumber}</p>
         <p className="border-2 border-black px-2 py-1 text-sm font-bold">{paid ? "PAID" : "UNPAID"}</p>

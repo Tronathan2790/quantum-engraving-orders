@@ -102,6 +102,7 @@ function chargeCents(order: Order): number | null {
 }
 
 function payableLabel(order: Order, withCode = false): string {
+  if (order.priceDisplay?.includes("+ Quote")) return order.priceDisplay;
   if (order.amountDueCents != null) return money(order.amountDueCents, withCode);
   if (order.designSpecs) return order.giftWrap ? "Quote + $7 AUD" : "Quote";
   return money(Math.round(order.priceAud * 100), withCode);
@@ -190,6 +191,34 @@ function summaryLine(order: Order): string {
   return quoted || extra;
 }
 
+function lineMoney(cents: number | null, quote: boolean, wrapCents: number): string {
+  if (!quote && cents != null) return `$${(cents / 100).toFixed(2)} AUD`;
+  if (wrapCents > 0) return `Quote + $${(wrapCents / 100).toFixed(2)} AUD`;
+  return "Quote";
+}
+
+function trayRowsHtml(order: Order): string {
+  const lines = order.orderItems ?? [];
+  if (lines.length < 2) return "";
+  const upload = order.designSpecs?.pricing?.uploadCents ?? 0;
+  const rows = lines
+    .map((line, index) => {
+      const title = `${index + 1}. ${line.name}${line.sku ? ` (${line.sku})` : ""}`;
+      const extras = [
+        `Qty ${line.quantity}`,
+        line.coverageCents > 0 ? `${line.coverageLabel} coverage +$${(line.coverageCents / 100).toFixed(2)} AUD` : null,
+        line.giftWrap ? "Gift wrap +$7 AUD" : null,
+      ].filter((part): part is string => Boolean(part));
+      return `<p style="margin:0 0 8px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#140e0a;"><strong>${escapeHtml(title)}</strong><br><span style="color:#5c4e42;">${escapeHtml(extras.join(" | "))} | ${escapeHtml(lineMoney(line.lineCents, line.quote, line.wrapCents))}</span></p>`;
+    })
+    .join("");
+  const uploadNote =
+    upload > 0
+      ? `<p style="margin:0 0 8px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#140e0a;">Custom artwork upload +$${(upload / 100).toFixed(2)} AUD</p>`
+      : "";
+  return `<p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#8a7362;">Order items</p>${rows}${uploadNote}`;
+}
+
 function detailRows(order: Order): string {
   const rows: Array<{ label: string; value: string }> = [];
   const quoted = quotedEngraving(order);
@@ -203,12 +232,15 @@ function detailRows(order: Order): string {
     if (safe) rows.push({ label: "Safe area", value: safe });
   }
   if (order.giftWrap) rows.push({ label: "Gift-ready wrap", value: "+$7.00 AUD" });
-  return rows
+  return (
+    trayRowsHtml(order) +
+    rows
     .map((row, index) => {
       const margin = index === rows.length - 1 ? "0" : "0 0 4px 0";
       return `<p style="margin:${margin};padding:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:19px;color:#211912;"><strong style="color:#5c4e42;font-weight:normal;">${escapeHtml(row.label)}:</strong> ${escapeHtml(row.value)}</p>`;
     })
-    .join("\n");
+    .join("\n")
+  );
 }
 
 export function formatEmailDate(iso: string): string {
@@ -328,6 +360,57 @@ export function invoiceHeading(): string {
   return gstRegistered() ? "TAX INVOICE / RECEIPT" : "INVOICE / RECEIPT";
 }
 
+function invoiceItemRow(name: string, summary: string, qty: string, unit: string, total: string): string {
+  const summaryHtml = summary
+    ? `<br>\n                        <span style="font-size:12px;line-height:18px;color:#5c4e42;">${escapeHtml(summary)}</span>`
+    : "";
+  return `<tr>
+                      <td valign="top" style="padding:14px 8px 14px 12px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#140e0a;background-color:#ffffff;">
+                        <strong>${escapeHtml(name)}</strong>${summaryHtml}
+                      </td>
+                      <td valign="top" align="center" class="num" style="padding:14px 6px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#140e0a;text-align:center;background-color:#ffffff;">
+                        ${escapeHtml(qty)}
+                      </td>
+                      <td valign="top" align="right" class="num" style="padding:14px 8px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#140e0a;text-align:right;background-color:#ffffff;">
+                        ${escapeHtml(unit)}
+                      </td>
+                      <td valign="top" align="right" class="num" style="padding:14px 12px 14px 8px;border-top:1px solid #e8d9c4;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#140e0a;text-align:right;background-color:#ffffff;">
+                        ${escapeHtml(total)}
+                      </td>
+                    </tr>`;
+}
+
+function invoiceItemRows(order: Order): string {
+  const lines = order.orderItems ?? [];
+  if (lines.length < 2) {
+    const summary = summaryLine(order);
+    return invoiceItemRow(
+      itemName(order),
+      summary,
+      String(order.quantity),
+      money(unitCents(order)),
+      money(itemOnlyCents(order)),
+    );
+  }
+  const upload = order.designSpecs?.pricing?.uploadCents ?? 0;
+  const rows = lines.map((line) => {
+    const extras = [
+      line.sku ? `SKU ${line.sku}` : null,
+      line.coverageCents > 0 ? `${line.coverageLabel} coverage +$${(line.coverageCents / 100).toFixed(2)} AUD` : null,
+      line.giftWrap ? "Gift wrap +$7 AUD" : null,
+    ].filter((part): part is string => Boolean(part));
+    const unit =
+      line.quote || line.baseCents == null
+        ? "Quote"
+        : money(Math.round((line.baseCents + line.coverageCents) / Math.max(1, line.quantity)));
+    return invoiceItemRow(line.name, extras.join(" | "), String(line.quantity), unit, lineMoney(line.lineCents, line.quote, line.wrapCents));
+  });
+  if (upload > 0) {
+    rows.push(invoiceItemRow("Custom artwork upload", "Charged once per unique engraving file", "1", money(upload), money(upload)));
+  }
+  return rows.join("\n                    ");
+}
+
 export function renderPaidInvoice(order: Order): RenderedEmail {
   const ref = oneLine(order.orderNumber);
   const gst = gstRegistered();
@@ -360,7 +443,8 @@ export function renderPaidInvoice(order: Order): RenderedEmail {
     qty: escapeHtml(String(order.quantity)),
     unit_price: escapeHtml(money(unit)),
     line_total: escapeHtml(money(itemTotal)),
-    gift_wrap: order.giftWrap ? "1" : "",
+    item_rows: invoiceItemRows(order),
+    gift_wrap: order.orderItems && order.orderItems.length > 1 ? "" : order.giftWrap ? "1" : "",
     subtotal: escapeHtml(totalText),
     total_paid: escapeHtml(totalText),
     balance_due: escapeHtml("$0.00"),
@@ -375,10 +459,23 @@ export function renderPaidInvoice(order: Order): RenderedEmail {
     `Billed to: ${oneLine(order.customerName)}`,
     "",
     `Item: ${itemName(order)}`,
+    ...(order.orderItems && order.orderItems.length > 1
+      ? order.orderItems.map((line, index) => {
+          const extras = [
+            line.sku ? `SKU ${line.sku}` : null,
+            line.coverageCents > 0 ? `${line.coverageLabel} +$${(line.coverageCents / 100).toFixed(2)} AUD` : null,
+            line.giftWrap ? "Gift wrap +$7 AUD" : null,
+          ].filter((part): part is string => Boolean(part));
+          return `${index + 1}. ${line.name} x ${line.quantity} - ${lineMoney(line.lineCents, line.quote, line.wrapCents)}${extras.length ? ` (${extras.join(", ")})` : ""}`;
+        })
+      : []),
+    order.designSpecs?.pricing?.uploadCents
+      ? `Custom artwork: +$${(order.designSpecs.pricing.uploadCents / 100).toFixed(2)} AUD`
+      : null,
     summary ? summary : null,
     `Qty: ${order.quantity}`,
     `Unit price: ${money(unit)}`,
-    order.giftWrap ? "Gift-ready wrap: +$7.00 AUD" : null,
+    order.orderItems && order.orderItems.length > 1 ? null : order.giftWrap ? "Gift-ready wrap: +$7.00 AUD" : null,
     `Subtotal: ${totalText}`,
     `Total Paid (AUD): ${totalText}`,
     "Balance Due (AUD): $0.00",
