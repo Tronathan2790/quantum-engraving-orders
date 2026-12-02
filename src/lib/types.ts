@@ -57,6 +57,34 @@ export type DesignSpecs = {
   giftWrapPriceAud?: number;
   byo?: ByoDetails | null;
   bundle?: BundleDetails | null;
+  pricing?: {
+    areaMm2: number;
+    coverageLabel: string;
+    coverageCents: number;
+    uploadCents: number;
+    wrapCents: number;
+    baseCents: number | null;
+  } | null;
+};
+
+export type StoredOrderLine = {
+  lineId: string;
+  sku: string | null;
+  name: string;
+  quantity: number;
+  text: string;
+  fontLabel: string;
+  motifLabel: string | null;
+  giftWrap: boolean;
+  baseCents: number | null;
+  coverageCents: number;
+  coverageLabel: string;
+  wrapCents: number;
+  lineCents: number | null;
+  quote: boolean;
+  previewPng: string | null;
+  byo: ByoDetails | null;
+  specs: DesignSpecs;
 };
 
 export type Order = {
@@ -86,6 +114,8 @@ export type Order = {
   channel: OrderChannel | null;
   reviewNudgeSentAt: string | null;
   reviewNudgeDueAt: string | null;
+  orderItems: StoredOrderLine[] | null;
+  priceDisplay: string | null;
   confirmationEmailStatus: EmailDeliveryStatus | null;
   confirmationEmailSentAt: string | null;
   invoiceEmailStatus: EmailDeliveryStatus | null;
@@ -127,6 +157,8 @@ export type OrderRow = {
   channel?: string | null;
   review_nudge_sent_at?: unknown;
   review_nudge_due_at?: unknown;
+  order_items?: unknown;
+  price_display?: string | null;
   confirmation_email_status?: string | null;
   confirmation_email_sent_at?: unknown;
   invoice_email_status?: string | null;

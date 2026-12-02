@@ -56,6 +56,7 @@ export const EngravingStage = forwardRef<
     fontFamily: string;
     motifId: string | null;
     customMask: HTMLCanvasElement | null;
+    baseImage?: HTMLImageElement | null;
     showGuides: boolean;
     textLayer: LayerBox;
     motifLayer: LayerBox;
@@ -72,6 +73,7 @@ export const EngravingStage = forwardRef<
     fontFamily,
     motifId,
     customMask,
+    baseImage = null,
     showGuides,
     textLayer,
     motifLayer,
@@ -91,6 +93,7 @@ export const EngravingStage = forwardRef<
     fontFamily,
     motifId,
     customMask,
+    baseImage,
     showGuides,
     textLayer,
     motifLayer,
@@ -106,6 +109,7 @@ export const EngravingStage = forwardRef<
     fontFamily,
     motifId,
     customMask,
+    baseImage,
     showGuides,
     textLayer,
     motifLayer,
@@ -380,6 +384,7 @@ type DrawInput = {
   fontFamily: string;
   motifId: string | null;
   customMask: HTMLCanvasElement | null;
+  baseImage: HTMLImageElement | null;
   showGuides: boolean;
   textLayer: LayerBox;
   motifLayer: LayerBox;
@@ -397,7 +402,9 @@ function drawStage(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssWidth, cssHeight);
   const face = faceRect(cssWidth, cssHeight, input.blank);
-  drawMaterial(ctx, cssWidth, cssHeight, face, input.blank, input.itemPhoto);
+  const productPhoto = input.baseImage ?? input.itemPhoto;
+  drawMaterial(ctx, cssWidth, cssHeight, face, input.blank, productPhoto);
+  const etch = productPhoto && input.blank.etch === "char-wood" ? "#2a1810" : ETCH[input.blank.etch];
   ctx.save();
   ctx.beginPath();
   ctx.rect(face.x, face.y, face.w, face.h);
@@ -405,12 +412,12 @@ function drawStage(
   if (input.motifId) {
     drawLayer(ctx, face, input.motifLayer, () => {
       if (input.motifId === "custom" && input.customMask) {
-        drawMask(ctx, input.customMask, input.motifLayer, face, ETCH[input.blank.etch]);
+        drawMask(ctx, input.customMask, input.motifLayer, face, etch);
         return;
       }
       if (input.motifId && input.motifId !== "custom") {
-        ctx.fillStyle = ETCH[input.blank.etch];
-        ctx.strokeStyle = ETCH[input.blank.etch];
+        ctx.fillStyle = etch;
+        ctx.strokeStyle = etch;
         drawMotif(
           ctx,
           input.motifId,
@@ -461,7 +468,8 @@ function drawEngravedText(
   const height = input.textLayer.heightMm * face.scale;
   let size = Math.max(8, height * 0.78);
   const family = input.fontFamily || "serif";
-  ctx.fillStyle = content ? ETCH[input.blank.etch] : "rgba(243,226,196,0.45)";
+  const etch = input.baseImage && input.blank.etch === "char-wood" ? "#2a1810" : ETCH[input.blank.etch];
+  ctx.fillStyle = content ? etch : "rgba(243,226,196,0.45)";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.font = `500 ${size}px ${family}`;

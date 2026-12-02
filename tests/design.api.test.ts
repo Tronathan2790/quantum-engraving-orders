@@ -76,6 +76,7 @@ describe("designer and PayID", () => {
     process.env.DASHBOARD_PASSWORD = "test-pass";
     process.env.SESSION_SECRET = "test-session-secret";
     process.env.NEXT_PUBLIC_APP_URL = "https://orders.example";
+    process.env.PUBLISH_WINE_GLASS = "true";
     delete process.env.ORDER_COMPLETED_WEBHOOK_URL;
     delete process.env.ORDER_COMPLETED_WEBHOOK_SECRET;
     delete process.env.RESEND_API_KEY;

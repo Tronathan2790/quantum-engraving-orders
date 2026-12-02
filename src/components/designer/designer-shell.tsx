@@ -2,10 +2,10 @@ import type { ReactNode } from "react";
 
 import { Mark } from "@/components/brand";
 
-export function DesignerShell({ children }: { children: ReactNode }) {
+export function DesignerShell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
     <div className="min-h-full bg-[#140e0a] text-[#f6efe4]">
-      <div className="mx-auto flex w-full max-w-lg flex-col px-4 py-5 pb-8">
+      <div className={`mx-auto flex w-full flex-col px-4 py-5 pb-8 ${wide ? "max-w-6xl" : "max-w-lg"}`}>
         <header className="flex items-center gap-3">
           <Mark className="size-11 shrink-0" />
           <div>

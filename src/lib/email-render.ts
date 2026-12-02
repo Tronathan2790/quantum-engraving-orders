@@ -285,6 +285,28 @@ export function renderOrderConfirmation(order: Order): RenderedEmail {
     `Reference: ${ref}`,
     "",
     `Item: ${itemName(order)}`,
+    ...(order.orderItems && order.orderItems.length > 1
+      ? order.orderItems.map((line, index) => {
+          const total = line.quote
+            ? line.wrapCents
+              ? `Quote + $${(line.wrapCents / 100).toFixed(2)} AUD`
+              : "Quote"
+            : `$${((line.lineCents ?? 0) / 100).toFixed(2)} AUD`;
+          return [
+            `${index + 1}. ${line.name}${line.sku ? ` (${line.sku})` : ""} x ${line.quantity} - ${total}`,
+            `   Text: ${line.text || "(none)"}`,
+            `   Font: ${line.fontLabel}`,
+            `   Image: ${line.motifLabel ?? "none"}`,
+            `   Gift wrap: ${line.giftWrap ? "Yes - +$7 AUD" : "No"}`,
+          ].join("\n");
+        })
+      : []),
+    order.designSpecs?.pricing?.coverageCents
+      ? `Coverage (${order.designSpecs.pricing.coverageLabel}): +$${(order.designSpecs.pricing.coverageCents / 100).toFixed(2)} AUD`
+      : null,
+    order.designSpecs?.pricing?.uploadCents
+      ? `Custom artwork: +$${(order.designSpecs.pricing.uploadCents / 100).toFixed(2)} AUD`
+      : null,
     order.giftWrap ? "Gift-ready wrap: +$7.00 AUD" : null,
     skuLine(order),
     quoted ? `Engraving: ${quoted}` : null,

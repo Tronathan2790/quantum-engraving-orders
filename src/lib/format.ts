@@ -72,6 +72,7 @@ export type BenchSummary = {
 };
 
 export function orderTotalLabel(order: Order): string {
+  if (order.priceDisplay) return order.priceDisplay;
   if (order.giftWrap && order.amountDueCents == null) return "Quote + $7 AUD";
   if (order.amountDueCents == null && order.designSpecs?.byo) return "Quote / TBC";
   if (order.amountDueCents == null && order.designSpecs) return "Quote";

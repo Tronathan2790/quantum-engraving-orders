@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img">
+
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="64%">
+      <stop offset="0%" stop-color="#4a2c18"/>
+      <stop offset="35%" stop-color="#24160f"/>
+      <stop offset="100%" stop-color="#140e0a"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0.18" y1="0.05" x2="0.82" y2="1">
+      <stop offset="0%" stop-color="#ffe1b5"/>
+      <stop offset="35%" stop-color="#f2af48"/>
+      <stop offset="70%" stop-color="#e8a15a"/>
+      <stop offset="100%" stop-color="#c4843a"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe1b5"/>
+      <stop offset="42%" stop-color="#f2af48"/>
+      <stop offset="100%" stop-color="#e8a15a"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe1b5"/>
+      <stop offset="55%" stop-color="#f2af48"/>
+      <stop offset="100%" stop-color="#eccd8c"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="512" r="378" fill="none" stroke="url(#ring)" stroke-width="54"/>
+  <circle cx="512" cy="512" r="338" fill="none" stroke="#eccd8c" stroke-width="7" opacity="0.88"/>
+
+
+  <!-- Landscape laser module -->
+  <rect x="348" y="286" width="328" height="200" rx="40"
+        fill="url(#mark)" stroke="#e8a15a" stroke-width="8"/>
+  <!-- Lens -->
+  <circle cx="512" cy="378" r="48" fill="#140e0a"/>
+  <circle cx="512" cy="378" r="22" fill="#ffe1b5"/>
+  <!-- Mechanical side vents (chunky enough to hint at a device) -->
+  <g fill="none" stroke="#3a2418" stroke-width="8" stroke-linecap="round" opacity="0.55">
+    <line x1="378" y1="348" x2="430" y2="348"/>
+    <line x1="378" y1="372" x2="430" y2="372"/>
+    <line x1="378" y1="396" x2="430" y2="396"/>
+    <line x1="594" y1="348" x2="646" y2="348"/>
+    <line x1="594" y1="372" x2="646" y2="372"/>
+    <line x1="594" y1="396" x2="646" y2="396"/>
+  </g>
+  <!-- Nozzle, overlapping the module and the beam -->
+  <path d="M 454 470 L 570 470 L 548 548 L 476 548 Z"
+        fill="#e8a15a" stroke="#e8a15a" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Beam: short and wide, colour-matched at the nozzle so there is no seam -->
+  <rect x="470" y="536" width="84" height="150" rx="12" fill="#f2af48"/>
+  <rect x="484" y="536" width="56" height="150" rx="10" fill="#ffe1b5"/>
+  <!-- Engraved baseline -->
+  <path d="M 312 702 h 400" fill="none" stroke="#e8a15a" stroke-width="32" stroke-linecap="round"/>
+  <path d="M 344 702 h 336" fill="none" stroke="#ffe1b5" stroke-width="11" stroke-linecap="round"/>
+  <!-- Spark at the impact point -->
+  <g transform="translate(512 702)" stroke="#ffe1b5" fill="#ffe1b5" stroke-linecap="round">
+    <line x1="0" y1="-58" x2="0" y2="58" stroke-width="16"/>
+    <line x1="-58" y1="0" x2="58" y2="0" stroke-width="16"/>
+    <line x1="-42" y1="-42" x2="42" y2="42" stroke-width="12"/>
+    <line x1="-42" y1="42" x2="42" y2="-42" stroke-width="12"/>
+    <circle r="13" stroke="none"/>
+  </g>
+
+</svg>

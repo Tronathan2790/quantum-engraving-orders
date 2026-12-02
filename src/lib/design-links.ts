@@ -22,6 +22,8 @@ import {
 } from "@/lib/offers";
 import { getOrder, insertOrder } from "@/lib/orders";
 import { designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
+import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
+import type { StoredOrderLine } from "@/lib/types";
 import type { ByoDetails, DesignSpecs, Order, OrderChannel } from "@/lib/types";
 import type { CreateDesignLinkInput, PublicDesignSessionInput, SubmitDesignInput } from "@/lib/validation";
 import { deliverDesignerWebhook } from "@/lib/webhook";
@@ -304,9 +306,67 @@ function buildSpecs(input: SubmitDesignInput): {
 
 export async function submitDesignLink(token: string, input: SubmitDesignInput): Promise<Order> {
   if (!isDesignToken(token)) throw new DesignLinkNotFoundError();
-  const built = buildSpecs(input);
-  const giftWrap = input.giftWrap === true;
-  const totals = designTotals(built.unitCents, input.quantity, giftWrap);
+  const sources = input.items?.length
+    ? input.items.map((line) => ({ ...input, ...line, items: undefined }))
+    : [input];
+  const builtLines = sources.map((line, index) => {
+    const built = buildSpecs(line);
+    const hasUpload = line.motifId === "custom" || line.motifId === "upload";
+    return {
+      built,
+      quantity: line.quantity,
+      uploadFingerprint: hasUpload ? line.uploadFingerprint?.trim() || `upload-${index}` : null,
+      previewPng: line.previewPng,
+    };
+  });
+  const priced = priceOrder(
+    builtLines.map((line) => ({
+      unitCents: line.built.unitCents,
+      sku: line.built.orderSku,
+      quantity: line.quantity,
+      areaMm2: unionArtworkAreaMm2([line.built.specs.layout.text, line.built.specs.layout.motif]),
+      giftWrap: line.built.specs.giftWrap === true,
+      uploadFingerprint: line.uploadFingerprint,
+    })),
+  );
+  const quoteOnly = priced.lines.every((line) => line.quote);
+  const amountDueCents = quoteOnly ? null : priced.rangedCents;
+  const giftWrap = priced.wrapCents > 0;
+  const built = builtLines[0].built;
+  const storedLines: StoredOrderLine[] = builtLines.map((line, index) => {
+    const price = priced.lines[index];
+    const areaMm2 = unionArtworkAreaMm2([line.built.specs.layout.text, line.built.specs.layout.motif]);
+    return {
+      lineId: `line_${index + 1}`,
+      sku: line.built.orderSku,
+      name: line.built.itemName,
+      quantity: line.quantity,
+      text: line.built.specs.text,
+      fontLabel: line.built.specs.font.label,
+      motifLabel: line.built.specs.motif?.label ?? (line.uploadFingerprint ? "Uploaded artwork" : null),
+      giftWrap: line.built.specs.giftWrap === true,
+      baseCents: price.baseCents,
+      coverageCents: price.coverageCents,
+      coverageLabel: price.coverage.label,
+      wrapCents: price.wrapCents,
+      lineCents: price.lineCents,
+      quote: price.quote,
+      previewPng: line.previewPng,
+      byo: line.built.byo,
+      specs: {
+        ...line.built.specs,
+        pricing: {
+          areaMm2,
+          coverageLabel: price.coverage.label,
+          coverageCents: price.coverageCents,
+          uploadCents: index === 0 ? priced.uploadCents : 0,
+          wrapCents: price.wrapCents,
+          baseCents: price.baseCents,
+        },
+      },
+    };
+  });
+  const totals = designTotals(built.unitCents, builtLines[0].quantity, giftWrap);
 
   const db = await getDb();
   const now = new Date().toISOString();
@@ -337,22 +397,24 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       customerName,
       customerPsid: claimed.customer_psid == null ? null : String(claimed.customer_psid),
       messengerThreadId: claimed.messenger_thread_id == null ? null : String(claimed.messenger_thread_id),
-      itemSku: built.orderSku,
-      itemName: built.itemName,
-      quantity: input.quantity,
+      itemSku: builtLines.length > 1 ? null : built.orderSku,
+      itemName: builtLines.length > 1 ? `${builtLines.length} engraved items` : built.itemName,
+      quantity: builtLines.reduce((sum, line) => sum + line.quantity, 0),
       engravingText,
       notes: built.specs.customerNote,
-      priceCents: totals.grandTotalCents ?? 0,
+      priceCents: amountDueCents ?? 0,
       paymentStatus: "pending_payment",
       payIdStatus: "unpaid",
-      amountDueCents: totals.grandTotalCents,
-      designSpecs: built.specs,
-      designPreviewPng: input.previewPng,
-      engravingDetails: built.details,
+      amountDueCents,
+      designSpecs: storedLines[0].specs,
+      designPreviewPng: builtLines[0].previewPng,
+      engravingDetails: storedLines.map((line) => `${line.name}: ${line.quote ? "Quote" : `$${((line.lineCents ?? 0) / 100).toFixed(2)}`}`).join(" | "),
       giftWrap,
-      giftWrapPriceCents: totals.giftWrapPriceCents,
+      giftWrapPriceCents: priced.wrapCents,
       channel,
       customerEmail: input.customerEmail ?? null,
+      orderItems: storedLines,
+      priceDisplay: priced.display,
     });
 
     await tx.run("UPDATE design_links SET order_id = ? WHERE token = ?", [orderId, token]);

@@ -115,6 +115,26 @@ export const submitDesignSchema = z.object({
   customerNote: z.string().trim().max(500).nullable().optional(),
   quantity: z.number().int().min(1).max(24),
   previewPng: z.string().min(32).max(520_000),
+  uploadFingerprint: z.string().trim().max(80).nullable().optional(),
+});
+
+export const orderLineSchema = submitDesignSchema.pick({
+  itemSku: true,
+  bundleId: true,
+  byo: true,
+  giftWrap: true,
+  text: true,
+  fontId: true,
+  motifId: true,
+  etchThreshold: true,
+  layout: true,
+  quantity: true,
+  previewPng: true,
+  uploadFingerprint: true,
+});
+
+export const submitDesignSchemaWithItems = submitDesignSchema.extend({
+  items: z.array(orderLineSchema).min(1).max(12).optional(),
 });
 
 export const publicDesignSessionSchema = z.object({
@@ -140,7 +160,7 @@ export const sendOrderEmailSchema = z.object({
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type UpdateOrderInput = z.infer<typeof updateOrderSchema>;
 export type CreateDesignLinkInput = z.infer<typeof createDesignLinkSchema>;
-export type SubmitDesignInput = z.infer<typeof submitDesignSchema>;
+export type SubmitDesignInput = z.infer<typeof submitDesignSchemaWithItems>;
 export type PublicDesignSessionInput = z.infer<typeof publicDesignSessionSchema>;
 export type ReviewNudgeInput = z.infer<typeof reviewNudgeSchema>;
 export type PayIdUpdateInput = z.infer<typeof payIdUpdateSchema>;

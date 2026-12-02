@@ -273,6 +273,26 @@ export function OrderCard({
             <span className="font-semibold tabular-nums">{orderTotalLabel(order)}</span>
           </p>
         </div>
+        {order.orderItems && order.orderItems.length > 0 ? (
+          <ul className="space-y-2 pl-2 text-sm">
+            {order.orderItems.map((line, index) => (
+              <li key={line.lineId} className="rounded-lg border border-border px-3 py-2">
+                <p>
+                  {index + 1}. {line.name}
+                  {line.sku ? ` (${line.sku})` : ""} x {line.quantity}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {line.text || "No text"} · {line.motifLabel ?? "No motif"}
+                  {line.giftWrap ? " · Gift wrap +$7" : ""}
+                  {line.coverageCents ? ` · ${line.coverageLabel} +$${(line.coverageCents / 100).toFixed(2)}` : ""}
+                </p>
+                <p className="font-semibold">
+                  {line.quote ? (line.wrapCents ? "Quote + $7 AUD" : "Quote") : `$${((line.lineCents ?? 0) / 100).toFixed(2)} AUD`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        ) : null}
 
         {order.designPreviewPng || order.designSpecs ? (
           <div className="flex gap-3 pl-2">

@@ -3,7 +3,7 @@ import { DesignLinkUsedError, submitDesignLink } from "@/lib/design-links";
 import { errorResponse, json, readJson } from "@/lib/http";
 import { getOrder } from "@/lib/orders";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
-import { submitDesignSchema } from "@/lib/validation";
+import { submitDesignSchemaWithItems as submitDesignSchema } from "@/lib/validation";
 
 export async function POST(
   request: Request,

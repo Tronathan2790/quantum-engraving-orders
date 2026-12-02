@@ -7,6 +7,7 @@ import type {
   EmailDeliveryStatus,
   Order,
   OrderChannel,
+  StoredOrderLine,
   OrderRow,
   OrderStatus,
   PayIdStatus,
@@ -43,6 +44,19 @@ function asIso(value: unknown): string | null {
 function emailStatus(value: unknown): EmailDeliveryStatus | null {
   if (value === "sending" || value === "sent" || value === "failed" || value === "skipped") return value;
   return null;
+}
+
+function parseOrderItems(value: unknown): StoredOrderLine[] | null {
+  if (value == null) return null;
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  return Array.isArray(parsed) ? (parsed as StoredOrderLine[]) : null;
 }
 
 function parseDesignSpecs(value: unknown): DesignSpecs | null {
@@ -93,6 +107,8 @@ function mapOrder(row: OrderRow): Order {
     channel: row.channel === "website" || row.channel === "messenger" ? row.channel : null,
     reviewNudgeSentAt: asIso(row.review_nudge_sent_at),
     reviewNudgeDueAt: asIso(row.review_nudge_due_at),
+    orderItems: parseOrderItems(row.order_items),
+    priceDisplay: row.price_display == null ? null : String(row.price_display),
     confirmationEmailStatus: emailStatus(row.confirmation_email_status),
     confirmationEmailSentAt: asIso(row.confirmation_email_sent_at),
     invoiceEmailStatus: emailStatus(row.invoice_email_status),
@@ -138,6 +154,8 @@ type InsertOrderFields = {
   giftWrapPriceCents?: number;
   channel?: OrderChannel | null;
   customerEmail?: string | null;
+  orderItems?: StoredOrderLine[] | null;
+  priceDisplay?: string | null;
 };
 
 export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<string> {
@@ -159,7 +177,8 @@ export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<s
       created_at, updated_at, completed_at,
       payment_reference, payid_status, amount_due_cents, paid_at,
       design_specs, design_preview_png, engraving_details,
-      gift_wrap, gift_wrap_price_cents, channel, customer_email, preview_public_token
+      gift_wrap, gift_wrap_price_cents, channel, customer_email, preview_public_token,
+      order_items, price_display
     ) VALUES (
       ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
@@ -167,7 +186,8 @@ export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<s
       ?, ?, NULL,
       ?, ?, ?, ?,
       ?, ?, ?,
-      ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?,
+      ?, ?
     )`,
     [
       id,
@@ -196,6 +216,8 @@ export async function insertOrder(tx: Sql, fields: InsertOrderFields): Promise<s
       fields.channel ?? null,
       fields.customerEmail ?? null,
       previewPublicToken,
+      fields.orderItems ? JSON.stringify(fields.orderItems) : null,
+      fields.priceDisplay ?? null,
     ],
   );
   return id;

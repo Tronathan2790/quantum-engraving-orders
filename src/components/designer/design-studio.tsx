@@ -22,14 +22,17 @@ import {
   resolveChoice,
   type PublishFlags,
 } from "@/lib/offers";
+import { visualForKey } from "@/lib/item-visuals";
 import { designTotalLabel, designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
+import { priceLine, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
+import { safeRect } from "@/lib/design-geometry";
 import type { ByoMaterial, Order } from "@/lib/types";
 
 export function DesignStudio({
   customerName,
   preselectedItemId,
   initialQuantity = 1,
-  publish = { wine: false, slate: false, pet: false },
+  publish = { wine: false, tumbler: false, slate: false, pet: false },
   token,
   onOrdered,
 }: {
@@ -63,6 +66,9 @@ export function DesignStudio({
   const [giftWrap, setGiftWrap] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [reviewPng, setReviewPng] = useState<string | null>(null);
+  const [uploadFingerprint, setUploadFingerprint] = useState<string | null>(null);
+  const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(null);
+  const [tray, setTray] = useState<Array<{ id: string; name: string; total: string; line: Record<string, unknown> }>>([]);
   const [note, setNote] = useState("");
   const [name, setName] = useState(customerName);
   const [email, setEmail] = useState("");
@@ -88,7 +94,20 @@ export function DesignStudio({
     text.trim() ? textLayer : null,
     motifId ? motifLayer : null,
   );
-  const price = designTotalLabel(choice.unitCents, quantity, giftWrap, choice.quoteLabel);
+  const artworkArea = unionArtworkAreaMm2([text.trim() ? textLayer : null, motifId ? motifLayer : null]);
+  const linePrice = priceLine({
+    unitCents: choice.unitCents,
+    sku: choice.orderSku,
+    quantity,
+    areaMm2: artworkArea,
+    giftWrap,
+  });
+  const uploadCents = uploadFingerprint ? 1200 : 0;
+  const price = linePrice.quote
+    ? giftWrap
+      ? "Quote + $7 AUD"
+      : choice.quoteLabel
+    : `$${(((linePrice.lineCents ?? 0) + uploadCents) / 100).toFixed(2)} AUD`;
   const totals = designTotals(choice.unitCents, quantity, giftWrap);
   const canSubmit = Boolean(text.trim() || (motifId && (motifId !== "custom" || customMask)));
 
@@ -144,6 +163,29 @@ export function DesignStudio({
         setCustomImage(image);
         setMotifId("custom");
         setSelected("motif");
+        setUploadFingerprint(`${file.name}:${file.size}:${image.width}x${image.height}`);
+        const aspect = Math.max(0.05, image.width / Math.max(1, image.height));
+        const safe = safeRect(blank);
+        const cap = Math.max(8, Math.min(safe.w, safe.h) * 0.6);
+        let widthMm = cap;
+        let heightMm = cap / aspect;
+        if (heightMm > cap) {
+          heightMm = cap;
+          widthMm = cap * aspect;
+        }
+        widthMm = Math.min(widthMm, safe.w * 0.96);
+        heightMm = widthMm / aspect;
+        if (heightMm > safe.h * 0.96) {
+          heightMm = safe.h * 0.96;
+          widthMm = heightMm * aspect;
+        }
+        setMotifLayer({
+          cxMm: safe.x + safe.w / 2,
+          cyMm: safe.y + safe.h / 2,
+          widthMm: Math.max(8, widthMm),
+          heightMm: Math.max(8, heightMm),
+          rotationDeg: 0,
+        });
       };
       image.onerror = () => setError("That image could not be read.");
       image.src = String(reader.result ?? "");
@@ -180,6 +222,7 @@ export function DesignStudio({
       customerNote: note.trim() || null,
       quantity,
       previewPng,
+      uploadFingerprint,
     };
   }
 
@@ -216,7 +259,10 @@ export function DesignStudio({
       const response = await fetch(token ? `/api/design/${token}/submit` : "/api/design/submit", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload(previewPng)),
+        body: JSON.stringify({
+          ...payload(previewPng),
+          ...(tray.length ? { items: tray.map((line) => line.line) } : {}),
+        }),
       });
       const body = (await response.json().catch(() => null)) as
         | { order?: Order; error?: string; state?: string; fields?: { customerEmail?: string[] } }
@@ -248,11 +294,64 @@ export function DesignStudio({
     [textLayer, motifLayer, motifId, selected],
   );
 
+  useEffect(() => {
+    if (choice.kind === "byo" && itemPhoto) {
+      setBaseImage(itemPhoto);
+      return;
+    }
+    const visual = visualForKey(choice.kind === "byo" ? null : choice.orderSku ?? choice.key);
+    if (!visual) {
+      setBaseImage(null);
+      return;
+    }
+    const image = new Image();
+    image.onload = () => setBaseImage(image);
+    image.src = visual.previewImageUrl;
+  }, [choice.kind, choice.orderSku, choice.key, itemPhoto]);
+
   return (
-    <DesignerShell>
-      <p className="mt-4 text-sm leading-6 text-[#eccd8c]">
-        Hello {name.trim() || "there"}. Drag, resize, and rotate the text and motif on the piece.
-      </p>
+    <DesignerShell wide>
+      <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(440px,1fr)_minmax(380px,460px)] lg:items-start">
+      <div className="lg:sticky lg:top-5 lg:self-start">
+      <section className="overflow-hidden rounded-2xl border border-[#eccd8c]/25 bg-[#211912] p-2">
+        <div className="mb-2 flex justify-end px-1">
+          <button type="button" onClick={() => setGuides((value) => !value)} className={chip(guides)}>
+            {guides ? "Safe guides" : "Guides off"}
+          </button>
+        </div>
+        <div className="h-[200px] min-h-[190px] max-h-[210px] lg:h-auto lg:max-h-none">
+        <EngravingStage
+          ref={stageRef}
+          blank={blank}
+          itemPhoto={choice.kind === "byo" ? itemPhoto : null}
+          baseImage={baseImage}
+          text={text}
+          fontFamily={fontFamily}
+          motifId={motifId}
+          customMask={customMask}
+          showGuides={guides}
+          textLayer={textLayer}
+          motifLayer={motifLayer}
+          selected={selected}
+          onSelect={setSelected}
+          onTextLayer={setTextLayer}
+          onMotifLayer={setMotifLayer}
+        />
+        </div>
+      </section>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => setSelected("text")} className={`min-h-12 rounded-2xl border-2 px-3 py-2 text-left ${selected === "text" ? "border-[#f2af48] bg-[#f2af48]/14" : "border-[#eccd8c]/20 bg-[#211912]"}`}>
+          <span className="block text-[11px] tracking-[0.14em] text-[#eccd8c] uppercase">Text</span>
+          <span className="mt-1 block truncate text-sm">{text.trim() || "No text yet"}</span>
+        </button>
+        <button type="button" onClick={() => setSelected("motif")} className={`min-h-12 rounded-2xl border-2 px-3 py-2 text-left ${selected === "motif" ? "border-[#f2af48] bg-[#f2af48]/14" : "border-[#eccd8c]/20 bg-[#211912]"}`}>
+          <span className="block text-[11px] tracking-[0.14em] text-[#eccd8c] uppercase">Motif</span>
+          <span className="mt-1 block truncate text-sm">{motifId === "custom" ? uploadFingerprint?.split(":")[0] || "Uploaded artwork" : motifId || "None"}</span>
+        </button>
+      </div>
+      <p className="mt-2 text-xs text-[#eccd8c]">{price}</p>
+      </div>
+      <div>
 
       <section className="mt-4" aria-label="Choose a piece">
         <h2 className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Choose a piece</h2>
@@ -268,9 +367,20 @@ export function DesignStudio({
                   active ? "border-[#f2af48] bg-[#f2af48]/10" : "border-[#eccd8c]/20 bg-[#211912]"
                 }`}
               >
-                <span className="block text-sm font-medium">{item.name}</span>
-                <span className="mt-0.5 block text-xs text-[#eccd8c]">
-                  {item.detail} - {item.priceLabel}
+                <span className="flex items-center gap-2">
+                  {visualForKey(item.kind === "byo" ? "byo" : item.orderSku ?? item.key) ? (
+                    <img
+                      src={visualForKey(item.kind === "byo" ? "byo" : item.orderSku ?? item.key)?.thumbnailUrl}
+                      alt=""
+                      className="h-14 w-14 shrink-0 rounded-lg object-cover"
+                    />
+                  ) : null}
+                  <span>
+                    <span className="block text-sm font-medium">{item.name}</span>
+                    <span className="mt-0.5 block text-xs text-[#eccd8c]">
+                      {item.detail} - {item.priceLabel}
+                    </span>
+                  </span>
                 </span>
               </button>
             );
@@ -290,7 +400,7 @@ export function DesignStudio({
             <label className="text-sm font-medium" htmlFor="byo-photo">
               Upload item photo
               <input
-                id="byo-photo"
+                id="byoItemPhotoInput"
                 type="file"
                 accept="image/*"
                 className="mt-2 block w-full text-xs text-[#eccd8c]"
@@ -367,47 +477,6 @@ export function DesignStudio({
           </div>
         </section>
       ) : null}
-
-      <section className="mt-4 overflow-hidden rounded-2xl border border-[#eccd8c]/25 bg-[#211912] p-2">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setSelected("text")}
-              className={chip(selected === "text")}
-            >
-              Text
-            </button>
-            <button
-              type="button"
-              onClick={() => motifId && setSelected("motif")}
-              className={chip(selected === "motif")}
-              disabled={!motifId}
-            >
-              Motif
-            </button>
-          </div>
-          <button type="button" onClick={() => setGuides((value) => !value)} className={chip(guides)}>
-            {guides ? "Guides on" : "Guides off"}
-          </button>
-        </div>
-        <EngravingStage
-          ref={stageRef}
-          blank={blank}
-          itemPhoto={choice.kind === "byo" ? itemPhoto : null}
-          text={text}
-          fontFamily={fontFamily}
-          motifId={motifId}
-          customMask={customMask}
-          showGuides={guides}
-          textLayer={textLayer}
-          motifLayer={motifLayer}
-          selected={selected}
-          onSelect={setSelected}
-          onTextLayer={setTextLayer}
-          onMotifLayer={setMotifLayer}
-        />
-      </section>
 
       <div className="mt-3 grid grid-cols-2 gap-2">
         {readout.map((item) => (
@@ -502,6 +571,7 @@ export function DesignStudio({
                     onClick={() => {
                       setMotifId(motif.id);
                       setSelected("motif");
+                      setUploadFingerprint(null);
                     }}
                     className={`flex items-center gap-2 rounded-xl border px-2 py-2 text-left text-sm ${
                       motifId === motif.id ? "border-[#f2af48] bg-[#f2af48]/10" : "border-[#eccd8c]/20 bg-[#211912]"
@@ -521,7 +591,7 @@ export function DesignStudio({
         <label className="text-sm font-medium" htmlFor="design-upload">
           Upload a logo
           <input
-            id="design-upload"
+            id="engravingImageInput"
             type="file"
             accept="image/*"
             className="mt-2 block w-full text-sm text-[#eccd8c]"
@@ -648,6 +718,40 @@ export function DesignStudio({
             </p>
           </div>
         ) : null}
+      </div>
+
+      <section className="mt-4 rounded-2xl border border-[#eccd8c]/20 bg-[#211912] p-3" aria-label="Order tray">
+        <h2 className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Order tray</h2>
+        {tray.length === 0 ? <p className="mt-2 text-sm text-[#eccd8c]">No saved items yet.</p> : null}
+        <ul className="mt-2 space-y-2">
+          {tray.map((line) => (
+            <li key={line.id} className="flex items-center justify-between gap-2 text-sm">
+              <span>{line.name}</span>
+              <span className="text-[#f2af48]">{line.total}</span>
+              <button type="button" className="text-xs text-[#eccd8c]" onClick={() => setTray((current) => current.filter((item) => item.id !== line.id))}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          className="mt-3 h-11 w-full rounded-xl border border-[#f2af48] text-sm font-semibold text-[#f2af48]"
+          onClick={() => {
+            void (async () => {
+              const preview = await stageRef.current?.exportPng();
+              if (!preview) return;
+              setTray((current) => [
+                ...current,
+                { id: `line_${current.length + 1}`, name: choice.name, total: price, line: payload(preview) },
+              ]);
+            })();
+          }}
+        >
+          Add to order - {price}
+        </button>
+      </section>
+      </div>
       </div>
 
       <div className="sticky bottom-0 -mx-4 mt-5 border-t border-[#eccd8c]/20 bg-[#140e0a]/95 px-4 py-3 backdrop-blur">

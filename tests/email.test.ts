@@ -115,6 +115,8 @@ function orderFixture(overrides: Partial<Order> = {}): Order {
     channel: null,
     reviewNudgeSentAt: null,
     reviewNudgeDueAt: null,
+    orderItems: null,
+    priceDisplay: null,
     confirmationEmailStatus: null,
     confirmationEmailSentAt: null,
     invoiceEmailStatus: null,

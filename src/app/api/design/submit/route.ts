@@ -3,7 +3,7 @@ import { createPublicDesignSession, submitDesignLink } from "@/lib/design-links"
 import { errorResponse, json, readJson } from "@/lib/http";
 import { isChoicePublished } from "@/lib/offers";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
-import { submitDesignSchema } from "@/lib/validation";
+import { submitDesignSchemaWithItems as submitDesignSchema } from "@/lib/validation";
 
 export async function POST(request: Request) {
   if (!rateLimit(`design-public:${clientIp(request)}`, 8, 10 * 60_000)) {

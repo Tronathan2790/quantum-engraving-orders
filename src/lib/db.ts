@@ -234,6 +234,8 @@ function migrateSqlite(db: DatabaseSync) {
   ensureSqliteColumn(db, "orders", "customer_email", "TEXT");
   ensureSqliteColumn(db, "orders", "review_nudge_sent_at", "TEXT");
   ensureSqliteColumn(db, "orders", "review_nudge_due_at", "TEXT");
+  ensureSqliteColumn(db, "orders", "order_items", "TEXT");
+  ensureSqliteColumn(db, "orders", "price_display", "TEXT");
   ensureSqliteColumn(db, "orders", "preview_public_token", "TEXT");
   ensureSqliteColumn(db, "orders", "confirmation_email_sent_at", "TEXT");
   ensureSqliteColumn(db, "orders", "invoice_email_sent_at", "TEXT");
@@ -338,6 +340,8 @@ async function migratePostgres(pool: Pool) {
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS review_nudge_sent_at TIMESTAMPTZ",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS review_nudge_due_at TIMESTAMPTZ",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_items TEXT",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS price_display TEXT",
     ...POSTGRES_EMAIL_ALTERS,
   ];
   for (const statement of alters) await pool.query(statement);

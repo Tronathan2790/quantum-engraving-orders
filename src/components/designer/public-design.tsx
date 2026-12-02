@@ -10,7 +10,7 @@ import { confirmationFromOrder } from "@/lib/design-view";
 import { isChoicePublished, resolvePublicSelection, type PublishFlags } from "@/lib/offers";
 import type { Order } from "@/lib/types";
 
-const CLOSED_FLAGS: PublishFlags = { wine: false, slate: false, pet: false };
+const CLOSED_FLAGS: PublishFlags = { wine: false, tumbler: false, slate: false, pet: false };
 
 export function PublicDesign() {
   const search = useSearchParams();

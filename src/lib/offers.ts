@@ -41,6 +41,7 @@ export type CatalogBundle = {
 
 export type PublishFlags = {
   wine: boolean;
+  tumbler: boolean;
   slate: boolean;
   pet: boolean;
 };
@@ -94,7 +95,8 @@ export const CATALOG_BUNDLES = setsFile.bundles as CatalogBundle[];
 
 export function publishFlagsFromEnv(env: Record<string, string | undefined> = process.env): PublishFlags {
   return {
-    wine: envFlag(env, "PUBLISH_WINE_GLASS_SETS"),
+    wine: envFlag(env, "PUBLISH_WINE_GLASS") || envFlag(env, "PUBLISH_WINE_GLASS_SETS"),
+    tumbler: envFlag(env, "PUBLISH_TUMBLER"),
     slate: envFlag(env, "PUBLISH_SLATE_SETS"),
     pet: envFlag(env, "PUBLISH_PET_KIT"),
   };
@@ -269,7 +271,7 @@ export function choiceForByo(blank: Blank): DesignerChoice {
 }
 
 export function designerChoices(flags: PublishFlags, byo: Blank): DesignerChoice[] {
-  const choices: DesignerChoice[] = BLANKS.map(choiceForBlank);
+  const choices: DesignerChoice[] = BLANKS.filter((blank) => isChoicePublished(blank.sku, flags)).map(choiceForBlank);
   for (const set of CATALOG_SETS) {
     if (!isVisible(set.visibility, flags)) continue;
     const choice = choiceForSet(set);
@@ -319,12 +321,15 @@ export function requestedDesignKey(input: {
 }
 
 export function isChoicePublished(key: string, flags: PublishFlags = publishFlagsFromEnv()): boolean {
-  if (key === BYO_KEY || blankBySku(key)) return true;
+  if (key === BYO_KEY) return true;
+  if (key.startsWith("QE-WG-")) return flags.wine;
+  if (key === "QE-TUM-12") return flags.tumbler;
+  if (key.startsWith("QE-SL-") || key.startsWith("QE-TAG-") || key === "QE-KEY-50") return false;
   const set = setBySku(key) ?? setById(key);
   if (set) return isVisible(set.visibility, flags);
   const bundle = bundleById(key);
   if (bundle) return isVisible(bundle.visibility, flags);
-  return false;
+  return Boolean(blankBySku(key));
 }
 
 export function isKnownDesignItem(id: string): boolean {

@@ -196,7 +196,7 @@ describe("public design, exports, and review nudges", () => {
     expect(board.order.customerPsid).toBeNull();
     expect(board.order.giftWrap).toBe(true);
     expect(board.order.giftWrapPriceAud).toBe(7);
-    expect(board.order.amountDueCents).toBe(10500);
+    expect(board.order.amountDueCents).toBe(12100);
 
     const byoLink = await openPublic({ item: "byo" });
     expect(byoLink.payload.key).toBe("byo");
@@ -245,7 +245,7 @@ describe("public design, exports, and review nudges", () => {
     expect(setResponse.status).toBe(201);
     const setOrder = (await setResponse.json()) as { order: Order };
     expect(setOrder.order.itemSku).toBe("QE-BB-SET");
-    expect(setOrder.order.amountDueCents).toBe(10600);
+    expect(setOrder.order.amountDueCents).toBe(13000);
 
     const messenger = await createLink(
       request("/api/design-links", {
@@ -462,11 +462,12 @@ describe("public design, exports, and review nudges", () => {
     const created = (await response.json()) as { order: Order };
     expect(created.order.customerEmail).toBe("sarah@example.com");
     expect(created.order.channel).toBe("website");
-    expect(created.order.amountDueCents).toBe(5600);
+    expect(created.order.amountDueCents).toBe(6400);
     expect(created.order.priceAud).not.toBe(0);
     const confirmation = renderOrderConfirmation(created.order);
     expect(confirmation.text).toContain("Gift-ready wrap: +$7.00 AUD");
-    expect(confirmation.text).toContain("$56.00 AUD");
+    expect(confirmation.text).toContain("$64.00 AUD");
+    expect(confirmation.text).toContain("Coverage (Medium)");
     expect(confirmation.html).toContain("Gift-ready wrap");
     expect(confirmation.text).not.toContain("$0.00");
 
@@ -511,7 +512,7 @@ describe("public design, exports, and review nudges", () => {
     const receipt = renderPaidInvoice(paid);
     expect(receipt.html).toContain("Gift-ready wrap");
     expect(receipt.html).toContain("+$7.00 AUD");
-    expect(receipt.text).toContain("Total Paid (AUD): $56.00");
+    expect(receipt.text).toContain("Total Paid (AUD): $64.00");
     expect(receipt.text).not.toContain("Unit price: $0.00");
 
     const nudge = await reviewNudge(
@@ -533,5 +534,39 @@ describe("public design, exports, and review nudges", () => {
       { params: Promise.resolve({ token: "not-used" }) },
     );
     expect(tooMany.status).toBe(400);
+  });
+
+  it("persists a multi-item order with separate engravings and one upload fee", async () => {
+    const coaster = BLANKS.find((item) => item.sku === "QE-MDF3-C1");
+    if (!coaster) throw new Error("missing coaster");
+    const layers = initialLayers(coaster);
+    const response = await publicSubmit(
+      request("/api/design/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          designBody({
+            items: [
+              designBody({ giftWrap: true, uploadFingerprint: "logo-a", motifId: "custom" }),
+              designBody({
+                itemSku: "QE-MDF3-C1",
+                giftWrap: false,
+                uploadFingerprint: "logo-a",
+                motifId: "custom",
+                layout: { text: layers.text, motif: layers.motif },
+              }),
+            ],
+          }),
+        ),
+      }),
+    );
+    expect(response.status).toBe(201);
+    const order = ((await response.json()) as { order: Order }).order;
+    expect(order.orderItems).toHaveLength(2);
+    expect(order.itemName).toBe("2 engraved items");
+    expect(order.designSpecs?.pricing?.uploadCents).toBe(1200);
+    expect(order.orderItems?.[0].giftWrap).toBe(true);
+    expect(order.orderItems?.[1].giftWrap).toBe(false);
+    expect(order.orderItems?.[0].sku).not.toBe(order.orderItems?.[1].sku);
   });
 });

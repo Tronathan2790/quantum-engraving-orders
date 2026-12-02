@@ -142,12 +142,6 @@ export default function HomePage() {
             >
               Design here
             </Link>
-            <Link
-              href="/admin"
-              className="text-sm text-[#cbb89a] transition hover:text-[#f2af48] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f2af48] sm:border-l sm:border-[#eccd8c]/25 sm:pl-4"
-            >
-              Workshop Login
-            </Link>
           </nav>
         </div>
       </header>
@@ -326,9 +320,6 @@ export default function HomePage() {
           <nav aria-label="Footer" className="flex flex-wrap gap-x-5 gap-y-2">
             <Link href="/privacy" className={linkClass}>
               Privacy Policy
-            </Link>
-            <Link href="/admin" className={linkClass}>
-              Workshop Admin
             </Link>
           </nav>
         </div>

@@ -430,10 +430,11 @@ describe("messenger webhook", () => {
     expect(source).toContain("Mildura, VIC 3500, Australia");
     expect(source).toContain("https://www.facebook.com/1191214420747962");
     expect(source).toContain("Quantum-Engraving Mildura");
-    expect(source).toContain("Workshop Login");
-    expect(source).toContain('href="/admin"');
+    expect(source).not.toContain("Workshop Login");
+    expect(source).not.toContain("Workshop login");
+    expect(source).not.toContain('href="/admin"');
     expect(source).toContain('href="/privacy"');
-    expect(source).toContain("Workshop Admin");
+    expect(source).not.toContain("Workshop Admin");
     expect(source).toContain("Quantum Engraving - Mildura, VIC 3500, Australia");
     expect(source).toContain("Services & Pricing");
     expect(source).toContain("How It Works");
