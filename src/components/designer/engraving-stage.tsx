@@ -9,6 +9,7 @@ import { pngDataUrlBytes } from "@/lib/design-geometry";
 import { MAX_PREVIEW_BYTES } from "@/lib/config";
 
 import { drawMotif } from "@/components/designer/draw-motif";
+import { paintForLayer, type MotifLayerKind, type MotifPreview } from "@/lib/motif-preview";
 
 export type StageHandle = {
   exportPng: () => Promise<string>;
@@ -56,6 +57,8 @@ export const EngravingStage = forwardRef<
     fontFamily: string;
     motifId: string | null;
     customMask: HTMLCanvasElement | null;
+    customImage?: HTMLImageElement | null;
+    motifPreview?: MotifPreview;
     baseImage?: HTMLImageElement | null;
     showGuides: boolean;
     textLayer: LayerBox;
@@ -73,6 +76,8 @@ export const EngravingStage = forwardRef<
     fontFamily,
     motifId,
     customMask,
+    customImage = null,
+    motifPreview = "colour",
     baseImage = null,
     showGuides,
     textLayer,
@@ -93,6 +98,8 @@ export const EngravingStage = forwardRef<
     fontFamily,
     motifId,
     customMask,
+    customImage,
+    motifPreview,
     baseImage,
     showGuides,
     textLayer,
@@ -109,6 +116,8 @@ export const EngravingStage = forwardRef<
     fontFamily,
     motifId,
     customMask,
+    customImage,
+    motifPreview,
     baseImage,
     showGuides,
     textLayer,
@@ -160,6 +169,8 @@ export const EngravingStage = forwardRef<
     fontFamily,
     motifId,
     customMask,
+    customImage,
+    motifPreview,
     showGuides,
     textLayer,
     motifLayer,
@@ -385,12 +396,43 @@ type DrawInput = {
   fontFamily: string;
   motifId: string | null;
   customMask: HTMLCanvasElement | null;
+  customImage: HTMLImageElement | null;
+  motifPreview: MotifPreview;
   baseImage: HTMLImageElement | null;
   showGuides: boolean;
   textLayer: LayerBox;
   motifLayer: LayerBox;
   selected: LayerName;
 };
+
+type MotifDrawLayer = {
+  id: string;
+  kind: MotifLayerKind;
+  motifId: string;
+  box: LayerBox;
+  image: HTMLImageElement | null;
+  mask: HTMLCanvasElement | null;
+};
+
+/** One entry per motif. Extra layers append here when a piece can hold more than one. */
+function motifDrawLayers(input: DrawInput): MotifDrawLayer[] {
+  if (!input.motifId) return [];
+  return [
+    {
+      id: "motif",
+      kind: input.motifId === "custom" ? "upload" : "builtin",
+      motifId: input.motifId,
+      box: input.motifLayer,
+      image: input.customImage,
+      mask: input.customMask,
+    },
+  ];
+}
+
+function textDrawLayers(input: DrawInput, mode: "edit" | "export"): Array<{ id: string; box: LayerBox }> {
+  if (!input.text.trim() && mode !== "edit") return [];
+  return [{ id: "text", box: input.textLayer }];
+}
 
 function drawStage(
   ctx: CanvasRenderingContext2D,
@@ -410,28 +452,33 @@ function drawStage(
   ctx.beginPath();
   ctx.rect(face.x, face.y, face.w, face.h);
   ctx.clip();
-  if (input.motifId) {
-    drawLayer(ctx, face, input.motifLayer, () => {
-      if (input.motifId === "custom" && input.customMask) {
-        drawMask(ctx, input.customMask, input.motifLayer, face, etch);
+  for (const layer of motifDrawLayers(input)) {
+    drawLayer(ctx, face, layer.box, () => {
+      const paint = paintForLayer(layer.kind, input.motifPreview, mode);
+      if (paint === "colour" && layer.image) {
+        drawColourUpload(ctx, layer.image, layer.box, face);
         return;
       }
-      if (input.motifId && input.motifId !== "custom") {
+      if (layer.kind === "upload" && layer.mask) {
+        drawMask(ctx, layer.mask, layer.box, face, etch);
+        return;
+      }
+      if (layer.kind === "builtin") {
         ctx.fillStyle = etch;
         ctx.strokeStyle = etch;
         drawMotif(
           ctx,
-          input.motifId,
-          input.motifLayer.widthMm * face.scale,
-          input.motifLayer.heightMm * face.scale,
+          layer.motifId,
+          layer.box.widthMm * face.scale,
+          layer.box.heightMm * face.scale,
           monogramLetter(input.text),
           input.fontFamily || "serif",
         );
       }
     });
   }
-  if (input.text.trim() || mode === "edit") {
-    drawLayer(ctx, face, input.textLayer, () => {
+  for (const layer of textDrawLayers(input, mode)) {
+    drawLayer(ctx, face, layer.box, () => {
       drawEngravedText(ctx, input, face, mode);
     });
   }
@@ -480,6 +527,24 @@ function drawEngravedText(
     ctx.font = `500 ${size}px ${family}`;
   }
   ctx.fillText(shown, 0, 0);
+}
+
+function drawColourUpload(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  box: LayerBox,
+  face: Face,
+) {
+  const w = box.widthMm * face.scale;
+  const h = box.heightMm * face.scale;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.drawImage(image, -w / 2, -h / 2, w, h);
+  ctx.strokeStyle = "#f2af48";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 2]);
+  ctx.strokeRect(-w / 2, -h / 2, w, h);
+  ctx.restore();
 }
 
 function drawMask(

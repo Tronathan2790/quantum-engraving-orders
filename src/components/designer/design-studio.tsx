@@ -23,6 +23,23 @@ import {
   type PublishFlags,
 } from "@/lib/offers";
 import { blankSelectionKey, createBlankImageSession, displayedBlank, loadHtmlImage } from "@/lib/blank-image";
+import {
+  ADJUST_LABEL,
+  COLOUR_NOTE,
+  COLOUR_SUBTITLE,
+  ENGRAVED_NOTE,
+  ENGRAVED_SUBTITLE,
+  VISIBLE_BADGE,
+  etchAlpha,
+  previewAfterAdjust,
+  previewFor,
+  rememberPreview,
+  showMotifToggle,
+  type EtchAdjustments,
+  type MotifAdjust,
+  type MotifPreview,
+  type PreviewMemory,
+} from "@/lib/motif-preview";
 import { visualForKey } from "@/lib/item-visuals";
 import { designTotalLabel, designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
 import { priceLine, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
@@ -34,6 +51,7 @@ type TrayLine = {
   name: string;
   total: string;
   choiceKey: string;
+  motifView: MotifPreview;
   line: Record<string, unknown>;
 };
 
@@ -82,6 +100,9 @@ export function DesignStudio({
   const [fontId, setFontId] = useState("great-vibes");
   const [motifId, setMotifId] = useState<string | null>("hearts");
   const [threshold, setThreshold] = useState(150);
+  const [contrast, setContrast] = useState(100);
+  const [invert, setInvert] = useState(false);
+  const [itemViews, setItemViews] = useState<Record<string, MotifPreview>>({});
   const [customImage, setCustomImage] = useState<HTMLImageElement | null>(null);
   const [quantity, setQuantity] = useState(Math.min(24, Math.max(1, initialQuantity)));
   const [giftWrap, setGiftWrap] = useState(false);
@@ -107,6 +128,7 @@ export function DesignStudio({
   const seenBlankKey = useRef<string | null>(null);
   const traySerial = useRef(0);
   const photoRequest = useRef(0);
+  const motifRequest = useRef(0);
 
   const choice = resolveChoice(choiceKey, byoCanvas);
   const blank = choice.blank;
@@ -115,8 +137,8 @@ export function DesignStudio({
   const fontFamily = CANVAS_FONT_FAMILY[fontId] ?? "serif";
   const customMask = useMemo(() => {
     if (!customImage || typeof document === "undefined") return null;
-    return maskFromImage(customImage, threshold);
-  }, [customImage, threshold]);
+    return maskFromImage(customImage, { threshold, contrast, invert });
+  }, [customImage, threshold, contrast, invert]);
   const status = placementStatus(
     blank,
     text.trim() ? textLayer : null,
@@ -138,6 +160,31 @@ export function DesignStudio({
     : `$${(((linePrice.lineCents ?? 0) + uploadCents) / 100).toFixed(2)} AUD`;
   const totals = designTotals(choice.unitCents, quantity, giftWrap);
   const canSubmit = Boolean(text.trim() || (motifId && (motifId !== "custom" || customMask)));
+  const previewMemory: PreviewMemory = {
+    items: itemViews,
+    lines: Object.fromEntries(tray.map((line) => [line.id, line.motifView])),
+  };
+  const previewScope = { itemKey: choice.key, lineId: activeTrayId };
+  const motifPreview = previewFor(previewMemory, previewScope);
+  const uploadActive = showMotifToggle(motifId);
+
+  function commitPreview(view: MotifPreview) {
+    const next = rememberPreview(previewMemory, previewScope, view);
+    setItemViews(next.items);
+    if (previewScope.lineId) {
+      const lineId = previewScope.lineId;
+      setTray((current) => current.map((line) => (line.id === lineId ? { ...line, motifView: view } : line)));
+    }
+  }
+
+  function touchAdjust(adjust: MotifAdjust) {
+    const next = previewAfterAdjust(previewMemory, previewScope, adjust);
+    setItemViews(next.items);
+    if (previewScope.lineId) {
+      const lineId = previewScope.lineId;
+      setTray((current) => current.map((line) => (line.id === lineId ? { ...line, motifView: "engraved" } : line)));
+    }
+  }
 
   function applyChoice(key: string, canvas = byoCanvas) {
     const next = resolveChoice(key, canvas);
@@ -166,6 +213,26 @@ export function DesignStudio({
     }
     setActiveTrayId(line.id);
     applyChoice(line.choiceKey, canvas);
+    const artwork = savedArtwork(line.line);
+    if (artwork.motifId) {
+      setMotifId(artwork.motifId);
+      setSelected("motif");
+    }
+    if (artwork.threshold != null) setThreshold(artwork.threshold);
+    if (artwork.motifId === "custom" && artwork.artwork) {
+      const requestId = motifRequest.current + 1;
+      motifRequest.current = requestId;
+      const image = new Image();
+      const src = artwork.artwork;
+      image.onload = () => {
+        if (motifRequest.current !== requestId) return;
+        setCustomImage(image);
+        setEngravingArtwork(src);
+      };
+      image.src = src;
+      return;
+    }
+    motifRequest.current += 1;
   }
 
   function commitEngravable() {
@@ -220,6 +287,7 @@ export function DesignStudio({
         setCustomImage(image);
         setMotifId("custom");
         setSelected("motif");
+        commitPreview("colour");
         setUploadFingerprint(`${file.name}:${file.size}:${image.width}x${image.height}`);
         setEngravingArtwork(typeof reader.result === "string" ? reader.result : null);
         const aspect = Math.max(0.05, image.width / Math.max(1, image.height));
@@ -405,12 +473,7 @@ export function DesignStudio({
       <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(440px,1fr)_minmax(380px,460px)] lg:items-start">
       <div className="sticky top-0 z-20 self-start bg-[#140e0a] lg:top-5">
       <section className="overflow-hidden rounded-2xl border border-[#eccd8c]/25 bg-[#211912] p-2">
-        <div className="mb-2 flex justify-end px-1">
-          <button type="button" onClick={() => setGuides((value) => !value)} className={chip(guides)}>
-            {guides ? "Safe guides" : "Guides off"}
-          </button>
-        </div>
-        <div className="h-[200px] min-h-[190px] max-h-[210px] lg:h-auto lg:max-h-none">
+        <div className="relative h-[200px] min-h-[190px] max-h-[210px] lg:h-auto lg:max-h-none lg:min-h-0">
         <EngravingStage
           key={selectionKey}
           ref={stageRef}
@@ -421,6 +484,8 @@ export function DesignStudio({
           fontFamily={fontFamily}
           motifId={motifId}
           customMask={customMask}
+          customImage={customImage}
+          motifPreview={motifPreview}
           showGuides={guides}
           textLayer={textLayer}
           motifLayer={motifLayer}
@@ -429,16 +494,60 @@ export function DesignStudio({
           onTextLayer={setTextLayer}
           onMotifLayer={setMotifLayer}
         />
+        <div className="pointer-events-none absolute inset-x-1 top-0 z-10 flex items-start justify-between">
+          {uploadActive ? (
+            <div
+              role="group"
+              aria-label="Upload preview"
+              data-motif-preview={motifPreview}
+              className="pointer-events-auto mt-1.5 inline-flex h-8 items-center overflow-visible rounded-lg border border-[#eccd8c]/25 bg-[#140e0a]/85"
+            >
+              <button type="button" aria-pressed={motifPreview === "colour"} onClick={() => commitPreview("colour")} className="relative flex h-11 items-center lg:h-8">
+                <span className={previewSegment(motifPreview === "colour")}>Colour</span>
+              </button>
+              <button type="button" aria-pressed={motifPreview === "engraved"} onClick={() => commitPreview("engraved")} className="relative flex h-11 items-center lg:h-8">
+                <span className={previewSegment(motifPreview === "engraved")}>Engraved look</span>
+              </button>
+            </div>
+          ) : (
+            <span />
+          )}
+          <button type="button" onClick={() => setGuides((value) => !value)} className={`${chip(guides)} pointer-events-auto mt-1.5`}>
+            {guides ? "Safe guides" : "Guides off"}
+          </button>
+        </div>
         </div>
       </section>
+      {uploadActive ? (
+        <p className="mt-2 hidden items-center gap-2 text-xs leading-5 text-[#eccd8c] lg:flex">
+          <span>{motifPreview === "colour" ? COLOUR_NOTE : ENGRAVED_NOTE}</span>
+          <span className="shrink-0 rounded-full border border-[#eccd8c]/25 px-2 py-0.5">
+            Safe {blank.safeWidthMm} x {blank.safeHeightMm} mm
+          </span>
+          <span className="shrink-0 rounded-full border border-[#eccd8c]/25 px-2 py-0.5">
+            {Math.round(motifLayer.widthMm)} x {Math.round(motifLayer.heightMm)} mm
+          </span>
+        </p>
+      ) : null}
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button type="button" onClick={() => setSelected("text")} className={`min-h-12 rounded-2xl border-2 px-3 py-2 text-left ${selected === "text" ? "border-[#f2af48] bg-[#f2af48]/14" : "border-[#eccd8c]/20 bg-[#211912]"}`}>
           <span className="block text-[11px] tracking-[0.14em] text-[#eccd8c] uppercase">Text</span>
           <span className="mt-1 block truncate text-sm">{text.trim() || "No text yet"}</span>
         </button>
         <button type="button" onClick={() => setSelected("motif")} className={`min-h-12 rounded-2xl border-2 px-3 py-2 text-left ${selected === "motif" ? "border-[#f2af48] bg-[#f2af48]/14" : "border-[#eccd8c]/20 bg-[#211912]"}`}>
-          <span className="block text-[11px] tracking-[0.14em] text-[#eccd8c] uppercase">Motif</span>
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-[11px] tracking-[0.14em] text-[#eccd8c] uppercase">Motif</span>
+            {motifId ? (
+              <span className="rounded border border-[#eccd8c]/30 px-1.5 py-0.5 text-[10px] tracking-wide text-[#eccd8c]">{VISIBLE_BADGE}</span>
+            ) : null}
+          </span>
           <span className="mt-1 block truncate text-sm">{motifId === "custom" ? uploadFingerprint?.split(":")[0] || "Uploaded artwork" : motifId || "None"}</span>
+          {uploadActive && motifPreview === "colour" ? (
+            <span className="mt-1 block text-xs leading-4 text-[#eccd8c]">{COLOUR_SUBTITLE}</span>
+          ) : null}
+          {uploadActive && motifPreview === "engraved" ? (
+            <span className="mt-1 block text-xs leading-4 text-[#eccd8c] lg:hidden">{ENGRAVED_SUBTITLE}</span>
+          ) : null}
         </button>
       </div>
       <p className="mt-2 text-xs text-[#eccd8c]">{price}</p>
@@ -680,8 +789,11 @@ export function DesignStudio({
         </div>
       </section>
 
-      <section className="mt-5 rounded-2xl border border-[#eccd8c]/20 bg-[#211912] p-3">
-        <label className="text-sm font-medium" htmlFor="design-upload">
+      <section className="mt-5 rounded-2xl border border-[#eccd8c]/20 bg-[#211912] p-3" aria-label="Artwork">
+        {uploadActive ? (
+          <p className="mb-3 text-xs leading-5 text-[#eccd8c] lg:hidden">{motifPreview === "colour" ? COLOUR_NOTE : ENGRAVED_NOTE}</p>
+        ) : null}
+        <label className="text-sm font-medium" htmlFor="engravingImageInput">
           Upload a logo
           <input
             id="engravingImageInput"
@@ -692,19 +804,51 @@ export function DesignStudio({
           />
         </label>
         {motifId === "custom" ? (
-          <label className="mt-3 block text-sm" htmlFor="etch-threshold">
-            Etch threshold: {threshold}
-            <input
-              id="etch-threshold"
-              type="range"
-              min={1}
-              max={254}
-              value={threshold}
-              onChange={(event) => setThreshold(Number(event.target.value))}
-              className="mt-2 w-full accent-[#f2af48]"
-            />
-            <span className="mt-1 block text-xs text-[#eccd8c]">Dark parts of the image become the etch.</span>
-          </label>
+          <div className="mt-3">
+            <p className="text-xs text-[#eccd8c]">{ADJUST_LABEL}</p>
+            <label className="mt-3 block text-sm" htmlFor="etch-threshold">
+              Threshold: {threshold}
+              <input
+                id="etch-threshold"
+                type="range"
+                min={1}
+                max={254}
+                value={threshold}
+                onChange={(event) => {
+                  setThreshold(Number(event.target.value));
+                  touchAdjust("threshold");
+                }}
+                className="mt-2 w-full accent-[#f2af48]"
+              />
+            </label>
+            <label className="mt-3 block text-sm" htmlFor="etch-contrast">
+              Contrast: {contrast}
+              <input
+                id="etch-contrast"
+                type="range"
+                min={0}
+                max={200}
+                value={contrast}
+                onChange={(event) => {
+                  setContrast(Number(event.target.value));
+                  touchAdjust("contrast");
+                }}
+                className="mt-2 w-full accent-[#f2af48]"
+              />
+            </label>
+            <button
+              type="button"
+              aria-pressed={invert}
+              onClick={() => {
+                setInvert((value) => !value);
+                touchAdjust("invert");
+              }}
+              className={`mt-3 ${chip(invert)}`}
+            >
+              Invert
+            </button>
+            <p className="mt-2 text-xs text-[#eccd8c]">Dark parts of the image become the etch.</p>
+          </div>
         ) : (
           <p className="mt-2 text-xs text-[#eccd8c]">A custom logo is converted to a monochrome laser etch.</p>
         )}
@@ -852,9 +996,10 @@ export function DesignStudio({
               const id = `line_${traySerial.current + 1}`;
               traySerial.current += 1;
               if (choice.kind === "byo" && itemPhoto) trayPhotos.current.set(id, itemPhoto);
+              const motifView = previewFor(previewMemory, { itemKey: choice.key, lineId: activeTrayId });
               setTray((current) => [
                 ...current,
-                { id, name: choice.name, total: price, choiceKey: choice.key, line: payload(preview) },
+                { id, name: choice.name, total: price, choiceKey: choice.key, motifView, line: payload(preview) },
               ]);
             })();
           }}
@@ -1004,6 +1149,18 @@ function imageUploadError(file: File | undefined): string | null {
   return null;
 }
 
+function savedArtwork(line: Record<string, unknown>): {
+  motifId: string | null;
+  threshold: number | null;
+  artwork: string | null;
+} {
+  return {
+    motifId: typeof line.motifId === "string" ? line.motifId : null,
+    threshold: typeof line.etchThreshold === "number" ? line.etchThreshold : null,
+    artwork: typeof line.engravingArtwork === "string" ? line.engravingArtwork : null,
+  };
+}
+
 function byoFields(line: Record<string, unknown>): {
   engravableWidthMm?: number;
   engravableHeightMm?: number;
@@ -1033,11 +1190,17 @@ function chip(active: boolean): string {
   }`;
 }
 
+function previewSegment(active: boolean): string {
+  return `flex h-8 items-center px-3 text-xs ${
+    active ? "bg-[#f2af48] font-medium text-[#211912]" : "text-[#eccd8c]"
+  }`;
+}
+
 function mm(value: number): string {
   return value.toFixed(1);
 }
 
-function maskFromImage(image: HTMLImageElement, threshold: number): HTMLCanvasElement {
+function maskFromImage(image: HTMLImageElement, adjust: EtchAdjustments): HTMLCanvasElement {
   const max = 640;
   const scale = Math.min(1, max / Math.max(image.width, image.height));
   const canvas = document.createElement("canvas");
@@ -1050,7 +1213,7 @@ function maskFromImage(image: HTMLImageElement, threshold: number): HTMLCanvasEl
   const pixels = frame.data;
   for (let index = 0; index < pixels.length; index += 4) {
     const luma = 0.2126 * pixels[index] + 0.7152 * pixels[index + 1] + 0.0722 * pixels[index + 2];
-    const ink = luma < threshold ? 255 : 0;
+    const ink = etchAlpha(luma, adjust);
     pixels[index] = 255;
     pixels[index + 1] = 255;
     pixels[index + 2] = 255;
