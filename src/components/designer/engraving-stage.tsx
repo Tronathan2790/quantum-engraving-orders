@@ -155,6 +155,7 @@ export const EngravingStage = forwardRef<
   }, [
     blank,
     itemPhoto,
+    baseImage,
     text,
     fontFamily,
     motifId,

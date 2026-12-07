@@ -22,11 +22,32 @@ import {
   resolveChoice,
   type PublishFlags,
 } from "@/lib/offers";
+import { blankSelectionKey, createBlankImageSession, displayedBlank, loadHtmlImage } from "@/lib/blank-image";
 import { visualForKey } from "@/lib/item-visuals";
 import { designTotalLabel, designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
 import { priceLine, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import { safeRect } from "@/lib/design-geometry";
 import type { ByoMaterial, Order } from "@/lib/types";
+
+type TrayLine = {
+  id: string;
+  name: string;
+  total: string;
+  choiceKey: string;
+  line: Record<string, unknown>;
+};
+
+const photoIds = new WeakMap<HTMLImageElement, number>();
+let photoSerial = 0;
+
+function photoStamp(photo: HTMLImageElement): number {
+  const existing = photoIds.get(photo);
+  if (existing != null) return existing;
+  const next = photoSerial + 1;
+  photoSerial = next;
+  photoIds.set(photo, next);
+  return next;
+}
 
 export function DesignStudio({
   customerName,
@@ -68,8 +89,9 @@ export function DesignStudio({
   const [reviewPng, setReviewPng] = useState<string | null>(null);
   const [uploadFingerprint, setUploadFingerprint] = useState<string | null>(null);
   const [engravingArtwork, setEngravingArtwork] = useState<string | null>(null);
-  const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(null);
-  const [tray, setTray] = useState<Array<{ id: string; name: string; total: string; line: Record<string, unknown> }>>([]);
+  const [blankFrame, setBlankFrame] = useState<{ key: string; image: HTMLImageElement | null } | null>(null);
+  const [tray, setTray] = useState<TrayLine[]>([]);
+  const [activeTrayId, setActiveTrayId] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [name, setName] = useState(customerName);
   const [email, setEmail] = useState("");
@@ -80,6 +102,11 @@ export function DesignStudio({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const stageRef = useRef<StageHandle>(null);
+  const blankSession = useRef(createBlankImageSession<HTMLImageElement>());
+  const trayPhotos = useRef(new Map<string, HTMLImageElement>());
+  const seenBlankKey = useRef<string | null>(null);
+  const traySerial = useRef(0);
+  const photoRequest = useRef(0);
 
   const choice = resolveChoice(choiceKey, byoCanvas);
   const blank = choice.blank;
@@ -112,12 +139,33 @@ export function DesignStudio({
   const totals = designTotals(choice.unitCents, quantity, giftWrap);
   const canSubmit = Boolean(text.trim() || (motifId && (motifId !== "custom" || customMask)));
 
-  function selectChoice(key: string) {
-    const next = resolveChoice(key, byoCanvas);
+  function applyChoice(key: string, canvas = byoCanvas) {
+    const next = resolveChoice(key, canvas);
     const layers = initialLayers(next.blank);
     setChoiceKey(next.key);
     setTextLayer(layers.text);
     setMotifLayer(layers.motif);
+  }
+
+  function selectChoice(key: string) {
+    setActiveTrayId(null);
+    applyChoice(key);
+  }
+
+  function showTrayLine(line: TrayLine) {
+    const saved = byoFields(line.line);
+    let canvas = byoCanvas;
+    if (line.choiceKey === BYO_KEY && saved) {
+      const width = clampMm(String(saved.engravableWidthMm ?? byoWidth), byoWidthMm);
+      const height = clampMm(String(saved.engravableHeightMm ?? byoHeight), byoHeightMm);
+      const material = saved.material ?? byoMaterialId;
+      setByoWidth(String(width));
+      setByoHeight(String(height));
+      if (saved.material) setByoMaterialId(saved.material);
+      canvas = byoBlank(width, height, (byoMaterial(material) ?? BYO_MATERIALS[0]).etch);
+    }
+    setActiveTrayId(line.id);
+    applyChoice(line.choiceKey, canvas);
   }
 
   function commitEngravable() {
@@ -139,11 +187,19 @@ export function DesignStudio({
       if (rejected) setError(rejected);
       return;
     }
+    const requestId = photoRequest.current + 1;
+    photoRequest.current = requestId;
     const reader = new FileReader();
     reader.onload = () => {
       const image = new Image();
-      image.onload = () => setItemPhoto(image);
-      image.onerror = () => setError("That image could not be read.");
+      image.onload = () => {
+        if (photoRequest.current !== requestId) return;
+        setItemPhoto(image);
+      };
+      image.onerror = () => {
+        if (photoRequest.current !== requestId) return;
+        setError("That image could not be read.");
+      };
       image.src = String(reader.result ?? "");
     };
     reader.onerror = () => setError("That image could not be read.");
@@ -297,20 +353,52 @@ export function DesignStudio({
     [textLayer, motifLayer, motifId, selected],
   );
 
+  const activeTray = tray.find((line) => line.id === activeTrayId) ?? null;
+  const catalogKey = choice.kind === "byo" ? "byo" : (choice.orderSku ?? choice.key);
+  const stagePhoto =
+    choice.kind !== "byo" ? null : activeTray ? (trayPhotos.current.get(activeTray.id) ?? null) : itemPhoto;
+  const selectionKey = blankSelectionKey(
+    activeTray?.id ?? "draft",
+    stagePhoto ? `byo-photo:${photoStamp(stagePhoto)}` : catalogKey,
+  );
+  if (seenBlankKey.current !== selectionKey) {
+    seenBlankKey.current = selectionKey;
+    blankSession.current.begin(selectionKey);
+  }
+  const baseImage = stagePhoto ?? displayedBlank(blankSession.current, selectionKey, blankFrame);
+
   useEffect(() => {
-    if (choice.kind === "byo" && itemPhoto) {
-      setBaseImage(itemPhoto);
+    const session = blankSession.current;
+    const token = session.begin(selectionKey);
+    const commit = (image: HTMLImageElement | null) => {
+      setBlankFrame((current) =>
+        current?.key === selectionKey && current.image === image ? current : { key: selectionKey, image },
+      );
+    };
+    if (stagePhoto) {
+      session.remember(selectionKey, stagePhoto.src || selectionKey, stagePhoto);
+      commit(stagePhoto);
       return;
     }
-    const visual = visualForKey(choice.kind === "byo" ? null : choice.orderSku ?? choice.key);
+    const visual = visualForKey(catalogKey);
     if (!visual) {
-      setBaseImage(null);
+      commit(null);
       return;
     }
-    const image = new Image();
-    image.onload = () => setBaseImage(image);
-    image.src = visual.previewImageUrl;
-  }, [choice.kind, choice.orderSku, choice.key, itemPhoto]);
+    const cached = session.peek(selectionKey);
+    if (cached && cached.src === visual.previewImageUrl) {
+      commit(cached.image);
+      return;
+    }
+    let active = true;
+    void session.load(token, selectionKey, visual.previewImageUrl, loadHtmlImage).then((result) => {
+      if (!active || !result.applied || !result.image) return;
+      commit(result.image.image);
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectionKey, catalogKey, stagePhoto]);
 
   return (
     <DesignerShell wide>
@@ -324,9 +412,10 @@ export function DesignStudio({
         </div>
         <div className="h-[200px] min-h-[190px] max-h-[210px] lg:h-auto lg:max-h-none">
         <EngravingStage
+          key={selectionKey}
           ref={stageRef}
           blank={blank}
-          itemPhoto={choice.kind === "byo" ? itemPhoto : null}
+          itemPhoto={stagePhoto}
           baseImage={baseImage}
           text={text}
           fontFamily={fontFamily}
@@ -730,9 +819,24 @@ export function DesignStudio({
         <ul className="mt-2 space-y-2">
           {tray.map((line) => (
             <li key={line.id} className="flex items-center justify-between gap-2 text-sm">
-              <span>{line.name}</span>
+              <button
+                type="button"
+                onClick={() => showTrayLine(line)}
+                aria-pressed={line.id === activeTrayId}
+                className={`min-w-0 flex-1 truncate text-left ${line.id === activeTrayId ? "text-[#f2af48]" : ""}`}
+              >
+                {line.name}
+              </button>
               <span className="text-[#f2af48]">{line.total}</span>
-              <button type="button" className="text-xs text-[#eccd8c]" onClick={() => setTray((current) => current.filter((item) => item.id !== line.id))}>
+              <button
+                type="button"
+                className="text-xs text-[#eccd8c]"
+                onClick={() => {
+                  trayPhotos.current.delete(line.id);
+                  setActiveTrayId((current) => (current === line.id ? null : current));
+                  setTray((current) => current.filter((item) => item.id !== line.id));
+                }}
+              >
                 Remove
               </button>
             </li>
@@ -745,9 +849,12 @@ export function DesignStudio({
             void (async () => {
               const preview = await stageRef.current?.exportPng();
               if (!preview) return;
+              const id = `line_${traySerial.current + 1}`;
+              traySerial.current += 1;
+              if (choice.kind === "byo" && itemPhoto) trayPhotos.current.set(id, itemPhoto);
               setTray((current) => [
                 ...current,
-                { id: `line_${current.length + 1}`, name: choice.name, total: price, line: payload(preview) },
+                { id, name: choice.name, total: price, choiceKey: choice.key, line: payload(preview) },
               ]);
             })();
           }}
@@ -895,6 +1002,23 @@ function imageUploadError(file: File | undefined): string | null {
   if (!ALLOWED_IMAGE_TYPES.has(file.type)) return "Upload a PNG, JPG, WebP, or GIF image.";
   if (file.size > 8 * 1024 * 1024) return "That image is too large. Use a file under 8 MB.";
   return null;
+}
+
+function byoFields(line: Record<string, unknown>): {
+  engravableWidthMm?: number;
+  engravableHeightMm?: number;
+  material?: ByoMaterial;
+} | null {
+  const byo = line.byo;
+  if (!byo || typeof byo !== "object") return null;
+  const record = byo as Record<string, unknown>;
+  const material = typeof record.material === "string" ? record.material : "";
+  const known = byoMaterial(material as ByoMaterial);
+  return {
+    engravableWidthMm: typeof record.engravableWidthMm === "number" ? record.engravableWidthMm : undefined,
+    engravableHeightMm: typeof record.engravableHeightMm === "number" ? record.engravableHeightMm : undefined,
+    material: known ? known.id : undefined,
+  };
 }
 
 function clampMm(value: string, fallback: number): number {

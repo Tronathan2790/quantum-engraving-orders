@@ -271,6 +271,103 @@ describe("email templates", () => {
     expect(stillPlain.html).not.toMatch(/tax invoice/i);
   });
 
+  it("itemizes tray lines in the confirmation and the paid receipt", () => {
+    const specs = orderFixture().designSpecs;
+    if (!specs) throw new Error("missing specs");
+    const nasty = `QA BYO <script>alert("x")</script>`;
+    const order = orderFixture({
+      itemSku: null,
+      itemName: "2 engraved items",
+      quantity: 2,
+      giftWrap: true,
+      giftWrapPriceAud: 7,
+      amountDueCents: 5600,
+      priceAud: 56,
+      priceDisplay: "$56.00 AUD + Quote",
+      engravingText: "QA Test",
+      designSpecs: { ...specs, text: "QA Test" },
+      orderItems: [
+        {
+          lineId: "line_1",
+          sku: "QE-BB-L",
+          name: "Bamboo Board (44 x 28 cm large)",
+          quantity: 1,
+          text: "QA Test",
+          fontLabel: "Elegant Calligraphy",
+          motifLabel: null,
+          giftWrap: false,
+          baseCents: 4900,
+          coverageCents: 0,
+          coverageLabel: "Small",
+          wrapCents: 0,
+          lineCents: 4900,
+          quote: false,
+          previewPng: null,
+          byo: null,
+          specs: { ...specs, text: "QA Test" },
+        },
+        {
+          lineId: "line_2",
+          sku: null,
+          name: "Your Own Item",
+          quantity: 1,
+          text: nasty,
+          fontLabel: "Elegant Calligraphy",
+          motifLabel: null,
+          giftWrap: true,
+          baseCents: null,
+          coverageCents: 0,
+          coverageLabel: "",
+          wrapCents: 700,
+          lineCents: null,
+          quote: true,
+          previewPng: null,
+          byo: null,
+          specs: { ...specs, itemSku: "BYO", text: nasty, motif: null },
+        },
+      ],
+    });
+
+    const confirmation = renderOrderConfirmation(order);
+    expect(confirmation.html).toContain("Text: &quot;QA Test&quot;");
+    expect(confirmation.html).toContain("Text: &quot;QA BYO");
+    expect(confirmation.html).toContain("&lt;script&gt;");
+    expect(confirmation.html).not.toContain("<script");
+    expect(confirmation.html).not.toContain(">Text:</strong>");
+    expect(confirmation.text).toContain('Text: "QA Test"');
+    expect(confirmation.text).toContain('Text: "QA BYO');
+    expect(confirmation.text).not.toMatch(/^Engraving:/m);
+    expect(confirmation.text).toContain("Quote + $7.00 AUD");
+
+    const receipt = renderPaidInvoice(order);
+    expect(receipt.text.match(/Qty:/g)).toHaveLength(2);
+    expect(receipt.text.match(/Unit price:/g)).toHaveLength(2);
+    expect(receipt.text.match(/Line total:/g)).toHaveLength(2);
+    expect(receipt.text).not.toContain("Qty: 2");
+    expect(receipt.text).not.toContain("Unit price: $24.50");
+    expect(receipt.text).toContain("Qty: 1");
+    expect(receipt.text).toContain("Unit price: $49.00");
+    expect(receipt.text).toContain("Unit price: Quote");
+    expect(receipt.text).toContain("Line total: $49.00 AUD");
+    expect(receipt.text).toContain("Line total: Quote + $7.00 AUD");
+    expect(receipt.text).toContain('Text: "QA Test"');
+    expect(receipt.text).toContain('Text: "QA BYO');
+    expect(receipt.html).toContain("Text: &quot;QA Test&quot;");
+    expect(receipt.html).toContain("&lt;script&gt;");
+    expect(receipt.html).not.toContain("<script");
+    expect(receipt.html).toContain("Your 2 engraved items are now in the Quantum Engraving workshop queue");
+    expect(receipt.html).not.toContain("items is now");
+    expect(receipt.html).toContain("Total Paid (AUD)");
+    expect(receipt.text).toContain("Total Paid (AUD): $56.00 AUD + Quote");
+
+    const single = renderPaidInvoice(orderFixture());
+    expect(single.text).toContain("Qty: 1");
+    expect(single.text).toContain("Unit price: $49.00");
+    expect(single.text).not.toContain("Line total:");
+    expect(single.html).toContain("Your bamboo board is now");
+    expect(single.html).not.toContain("bamboo board are now");
+  });
+
   it("keeps email image links on https except for localhost", () => {
     process.env.PUBLIC_BASE_URL = "http://example.com";
     expect(publicBaseUrl()).toBe("https://quantum-engraving.com");
