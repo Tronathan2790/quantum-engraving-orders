@@ -1,4 +1,6 @@
-import { z } from "zod";
+import { z, type ZodError } from "zod";
+
+import { PREVIEW_PNG_MAX_CHARS } from "@/lib/config";
 
 const HEADER_BREAK = /[\r\n\u0000]/;
 
@@ -138,7 +140,7 @@ export const submitDesignSchema = z.object({
   uploads: z.array(uploadLayerInput).max(LAYER_PARSE_CAP).optional(),
   customerNote: z.string().trim().max(500).nullable().optional(),
   quantity: z.number().int().min(1).max(24),
-  previewPng: z.string().min(32).max(520_000),
+  previewPng: z.string().min(32).max(PREVIEW_PNG_MAX_CHARS),
   uploadFingerprint: z.string().trim().max(80).nullable().optional(),
   engravingArtwork: z.string().max(12_000_000).nullable().optional(),
   artwork: z.record(z.string().regex(/^[a-f0-9]{64}$/), z.string().max(4_000_000)).optional(),
@@ -195,3 +197,38 @@ export type PublicDesignSessionInput = z.infer<typeof publicDesignSessionSchema>
 export type ReviewNudgeInput = z.infer<typeof reviewNudgeSchema>;
 export type PayIdUpdateInput = z.infer<typeof payIdUpdateSchema>;
 export type SendOrderEmailInput = z.infer<typeof sendOrderEmailSchema>;
+
+export type DesignSubmitIssue = { path: string; reason: string };
+
+/** Zod failure for POST /api/design/submit. `reason` is the Zod issue code. No customer text. */
+export function designSubmitFailure(error: ZodError): {
+  error: string;
+  reason: string;
+  path: string;
+  fields: Record<string, string[] | undefined>;
+  issues: DesignSubmitIssue[];
+} {
+  const issues = error.issues.map((issue) => ({
+    path: issue.path.map(String).join("."),
+    reason: issue.code,
+  }));
+  const first = issues[0] ?? { path: "", reason: "invalid" };
+  return {
+    error: friendlyDesignError(first.path, first.reason),
+    reason: first.reason,
+    path: first.path,
+    fields: error.flatten().fieldErrors,
+    issues,
+  };
+}
+
+function friendlyDesignError(path: string, reason: string): string {
+  if (path.includes("previewPng")) return "The proof image is too large to send.";
+  if (path.includes("customerEmail")) return "Enter a valid email address.";
+  if (path.includes("customerName")) return "Enter your name so we can label the order.";
+  if (path.includes("motif")) return "A motif on this order is incomplete.";
+  if (path.includes("upload") || path.includes("artwork")) return "An uploaded image on this order could not be read.";
+  if (path.includes("text")) return "A text layer on this order is incomplete.";
+  if (reason === "too_big") return "Part of this order is too large to send.";
+  return "The design could not be submitted.";
+}

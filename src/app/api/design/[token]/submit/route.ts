@@ -3,7 +3,7 @@ import { DesignLinkUsedError, submitDesignLink } from "@/lib/design-links";
 import { errorResponse, json, readJson } from "@/lib/http";
 import { getOrder } from "@/lib/orders";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
-import { submitDesignSchemaWithItems as submitDesignSchema } from "@/lib/validation";
+import { designSubmitFailure, submitDesignSchemaWithItems as submitDesignSchema } from "@/lib/validation";
 
 export async function POST(
   request: Request,
@@ -19,7 +19,9 @@ export async function POST(
 
   const parsed = submitDesignSchema.safeParse(body.value);
   if (!parsed.success) {
-    return json({ error: "Invalid design", fields: parsed.error.flatten().fieldErrors }, 400);
+    const failure = designSubmitFailure(parsed.error);
+    console.error("design submit rejected", failure.issues.map((issue) => `${issue.path || "(root)"}:${issue.reason}`).join(" "));
+    return json(failure, 400);
   }
 
   try {

@@ -3,7 +3,7 @@ import { createPublicDesignSession, submitDesignLink } from "@/lib/design-links"
 import { errorResponse, json, readJson } from "@/lib/http";
 import { isChoicePublished } from "@/lib/offers";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
-import { submitDesignSchemaWithItems as submitDesignSchema } from "@/lib/validation";
+import { designSubmitFailure, submitDesignSchemaWithItems as submitDesignSchema } from "@/lib/validation";
 
 export async function POST(request: Request) {
   if (!rateLimit(`design-public:${clientIp(request)}`, 8, 10 * 60_000)) {
@@ -14,7 +14,9 @@ export async function POST(request: Request) {
   if (!body.ok) return body.response;
   const parsed = submitDesignSchema.safeParse(body.value);
   if (!parsed.success) {
-    return json({ error: "Invalid design", fields: parsed.error.flatten().fieldErrors }, 400);
+    const failure = designSubmitFailure(parsed.error);
+    console.error("design submit rejected", failure.issues.map((issue) => `${issue.path || "(root)"}:${issue.reason}`).join(" "));
+    return json(failure, 400);
   }
 
   const lines = parsed.data.items?.length ? parsed.data.items : [parsed.data];

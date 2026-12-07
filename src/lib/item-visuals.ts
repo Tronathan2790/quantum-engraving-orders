@@ -16,10 +16,22 @@ const COASTER = {
   note: null,
 };
 
+const SQUARE_BOARD = {
+  thumbnailUrl: "/blanks/blank-bamboo-board-24.png",
+  previewImageUrl: "/blanks/blank-bamboo-board-24.png",
+  note: null,
+};
+
+const ROUND_BOARD = {
+  thumbnailUrl: "/blanks/blank-round-board.png",
+  previewImageUrl: "/blanks/blank-round-board.png",
+  note: null,
+};
+
 const VISUALS: Record<string, ItemVisual> = {
   "QE-BB-L": BAMBOO,
-  "QE-BB-M": BAMBOO,
-  "QE-BB-R": BAMBOO,
+  "QE-BB-M": SQUARE_BOARD,
+  "QE-BB-R": ROUND_BOARD,
   "QE-BB-SET": {
     thumbnailUrl: "/blanks/blank-board-set.png",
     previewImageUrl: "/blanks/blank-bamboo-board-flat.png",

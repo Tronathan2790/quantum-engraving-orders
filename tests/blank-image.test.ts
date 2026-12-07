@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import { existsSync } from "node:fs";
+
 import {
   blankSelectionKey,
   createBlankImageSession,
   displayedBlank,
 } from "@/lib/blank-image";
+import { BLANKS } from "@/lib/catalog";
+import { visualForKey } from "@/lib/item-visuals";
+import { isChoicePublished } from "@/lib/offers";
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => undefined;
@@ -173,5 +178,49 @@ describe("blank image selection", () => {
     );
     expect(missed.failed).toBe(true);
     expect(missed.image).toBeNull();
+  });
+
+  it("gives every live piece its own blank, and switching boards does not reuse the large one", async () => {
+    const live = BLANKS.filter((blank) => isChoicePublished(blank.sku));
+    for (const blank of live) {
+      const visual = visualForKey(blank.sku);
+      expect(visual?.previewImageUrl, blank.sku).toBeTruthy();
+      expect(existsSync(`public${visual?.previewImageUrl}`)).toBe(true);
+    }
+    const large = visualForKey("QE-BB-L")?.previewImageUrl;
+    const round = visualForKey("QE-BB-R")?.previewImageUrl;
+    const square = visualForKey("QE-BB-M")?.previewImageUrl;
+    const coaster = visualForKey("QE-MDF3-C1")?.previewImageUrl;
+    expect(large).toBe("/blanks/blank-bamboo-board-flat.png");
+    expect(round).toBe("/blanks/blank-round-board.png");
+    expect(square).toBe("/blanks/blank-bamboo-board-24.png");
+    expect(new Set([large, round, square, coaster]).size).toBe(4);
+
+    const session = createBlankImageSession<string>();
+    const pending = new Map<string, ReturnType<typeof deferred<string>>>();
+    const fetchImage = (src: string) => {
+      const gate = pending.get(src) ?? deferred<string>();
+      pending.set(src, gate);
+      return gate.promise;
+    };
+    const key = (sku: string) => blankSelectionKey("draft", sku);
+    const tokenL = session.begin(key("QE-BB-L"));
+    const loadL = session.load(tokenL, key("QE-BB-L"), large!, fetchImage, { delayMs: 0 });
+    const tokenR = session.begin(key("QE-BB-R"));
+    const loadR = session.load(tokenR, key("QE-BB-R"), round!, fetchImage, { delayMs: 0 });
+    const tokenM = session.begin(key("QE-BB-M"));
+    const loadM = session.load(tokenM, key("QE-BB-M"), square!, fetchImage, { delayMs: 0 });
+    pending.get(large!)?.resolve("large-board");
+    pending.get(round!)?.resolve("round-board");
+    pending.get(square!)?.resolve("square-board");
+    expect((await loadL).applied).toBe(false);
+    expect((await loadL).image).toBeNull();
+    expect((await loadR).applied).toBe(false);
+    const shown = await loadM;
+    expect(shown.applied).toBe(true);
+    expect(shown.image?.image).toBe("square-board");
+    expect(displayedBlank(session, key("QE-BB-M"), { key: key("QE-BB-L"), image: "large-board" })).toBe("square-board");
+    expect(displayedBlank(session, key("QE-BB-R"), { key: key("QE-BB-L"), image: "large-board" })).toBe("round-board");
+    expect(session.peek(key("QE-BB-L"))?.image).toBe("large-board");
   });
 });

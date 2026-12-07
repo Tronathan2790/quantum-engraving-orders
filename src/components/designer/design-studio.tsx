@@ -14,7 +14,8 @@ import {
   mergeArtworkPayloads,
   orderBodyTooLarge,
 } from "@/lib/artwork-payload";
-import { collectOrderLines, type ReviewTrayLine } from "@/lib/order-review";
+import { serializeDesignLine } from "@/lib/design-payload";
+import { applyPieceToTray, collectOrderLines, type ReviewTrayLine } from "@/lib/order-review";
 import { pricingConfig, type PricingConfig } from "@/lib/pricing-config";
 import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import {
@@ -75,7 +76,6 @@ import {
   updateLayer,
   type RemovedLayer,
   type StudioLayer,
-  type StudioText,
   type StudioUpload,
 } from "@/lib/studio-layers";
 import { safeRect } from "@/lib/design-geometry";
@@ -155,6 +155,8 @@ export function DesignStudio({
   const [note, setNote] = useState("");
   const [name, setName] = useState(customerName);
   const [email, setEmail] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [guides, setGuides] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -249,7 +251,42 @@ export function DesignStudio({
     );
   }
 
+  function repositionLayers(nextBlank: typeof blank, source: StudioLayer[]): StudioLayer[] {
+    return source.map((layer, index) => ({
+      ...layer,
+      layout: placeLayer(nextBlank, layer.type, index === 0 ? null : source[index - 1].layout),
+    }));
+  }
+
   function selectChoice(key: string) {
+    const next = resolveChoice(key, byoCanvas);
+    if (activeTrayId) {
+      const repositioned = repositionLayers(next.blank, layers);
+      const nextQuote = quoteLayers({
+        layers: repositioned,
+        unitCents: next.unitCents,
+        sku: next.orderSku,
+        quantity,
+        giftWrap,
+        itemName: next.name,
+        limits,
+        config: fees,
+      });
+      const retargeted = applyPieceToTray(tray, activeTrayId, {
+        key: next.key,
+        name: next.name,
+        orderSku: next.orderSku,
+        bundleId: next.bundle?.id ?? null,
+      });
+      setChoiceKey(next.key);
+      setLayers(repositioned);
+      setTray(
+        retargeted.tray.map((line) =>
+          line.id === activeTrayId ? { ...line, total: nextQuote.totalLabel, studioLayers: repositioned } : line,
+        ),
+      );
+      return;
+    }
     setActiveTrayId(null);
     applyChoice(key);
   }
@@ -425,10 +462,7 @@ export function DesignStudio({
   }
 
   function payload(previewPng: string) {
-    const firstText = layers.find((layer): layer is StudioText => layer.type === "text" && Boolean(layer.text.trim()));
-    const firstMotif = layers.find((layer) => layer.type === "motif");
-    const firstUpload = layers.find((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artwork));
-    return {
+    return serializeDesignLine({
       customerName: name.trim() || customerName,
       customerEmail: email.trim() ? email.trim() : null,
       itemSku: choice.kind === "byo" ? null : choice.orderSku,
@@ -444,46 +478,30 @@ export function DesignStudio({
             }
           : null,
       giftWrap,
-      text: firstText?.text ?? "",
-      fontId: firstText?.fontId ?? "great-vibes",
-      motifId: firstMotif?.motifId ?? (firstUpload ? "custom" : null),
-      etchThreshold: firstUpload?.threshold ?? null,
-      layout: {
-        text: firstText?.text.trim() ? firstText.layout : null,
-        motif: firstMotif?.layout ?? firstUpload?.layout ?? null,
-      },
-      texts: layers
-        .filter((layer): layer is StudioText => layer.type === "text" && Boolean(layer.text.trim()))
-        .map((layer) => ({ text: layer.text, fontId: layer.fontId, layout: layer.layout })),
-      motifs: layers
-        .filter((layer): layer is Extract<StudioLayer, { type: "motif" }> => layer.type === "motif")
-        .map((layer) => ({ motifId: layer.motifId, layout: layer.layout })),
-      uploads: layers
-        .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artwork))
-        .map((layer) => ({
-          layout: layer.layout,
-          etchThreshold: layer.threshold,
-          ...(layer.artworkHash ? { artworkHash: layer.artworkHash } : { engravingArtwork: layer.artwork }),
-        })),
-      artwork: Object.fromEntries(
-        layers
-          .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artworkHash && layer.artwork))
-          .map((layer) => [layer.artworkHash, layer.artwork]),
-      ),
+      layers,
       customerNote: note.trim() || null,
       quantity,
       previewPng,
-      uploadFingerprint: null,
-    };
+    });
+  }
+
+  function requireCustomerName(): boolean {
+    if (name.trim() || customerName.trim()) {
+      setNameError(null);
+      return true;
+    }
+    const message = "Enter your name so we can label the order.";
+    setNameError(message);
+    setError(message);
+    nameRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    nameRef.current?.focus();
+    return false;
   }
 
   async function openReview() {
     const screenHas = hasContent(layers);
     if ((!screenHas && tray.length === 0) || saving) return;
-    if (!(name.trim() || customerName.trim())) {
-      setError("Enter your name so we can label the order.");
-      return;
-    }
+    if (!requireCustomerName()) return;
     if (choice.kind === "byo" && !byoDescription.trim() && (screenHas || activeTrayId)) {
       setError("Describe the item you are bringing in.");
       return;
@@ -1100,12 +1118,23 @@ export function DesignStudio({
         <label className="text-sm font-medium" htmlFor="design-name">
           Your name
           <input
+            ref={nameRef}
             id="design-name"
             value={name}
             maxLength={120}
-            onChange={(event) => setName(event.target.value)}
-            className="mt-1.5 h-11 w-full rounded-xl border border-[#eccd8c]/25 bg-[#211912] px-3 outline-none focus:border-[#f2af48]"
+            aria-invalid={nameError ? true : undefined}
+            aria-describedby={nameError ? "design-name-error" : undefined}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (event.target.value.trim()) setNameError(null);
+            }}
+            className={`mt-1.5 h-11 w-full rounded-xl border bg-[#211912] px-3 outline-none focus:border-[#f2af48] ${nameError ? "border-[#e7b0a0]" : "border-[#eccd8c]/25"}`}
           />
+          {nameError ? (
+            <span id="design-name-error" role="alert" className="mt-1 block text-sm font-normal text-[#e7b0a0]">
+              {nameError}
+            </span>
+          ) : null}
         </label>
         <label className="text-sm font-medium" htmlFor="design-email">
           Email (for PayID details and your receipt)

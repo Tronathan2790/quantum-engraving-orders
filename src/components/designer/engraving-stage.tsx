@@ -6,7 +6,7 @@ import type { Blank, EtchMode } from "@/lib/catalog";
 import { monogramLetter } from "@/lib/catalog";
 import { canonicalStageSize, safeRect, type LayerBox } from "@/lib/design-geometry";
 import { pngDataUrlBytes } from "@/lib/design-geometry";
-import { MAX_PREVIEW_BYTES } from "@/lib/config";
+import { MAX_PREVIEW_BYTES, PREVIEW_PNG_MAX_CHARS } from "@/lib/config";
 
 import { drawMotif } from "@/components/designer/draw-motif";
 import { paintForLayer, type MotifLayerKind, type MotifPreview } from "@/lib/motif-preview";
@@ -148,7 +148,7 @@ export const EngravingStage = forwardRef<
       await Promise.all(families.map((family) => document.fonts.load(`500 64px ${family}`).catch(() => undefined)));
       let width = 600;
       let url = "";
-      while (width >= 240) {
+      while (width >= 96) {
         const size = canonicalStageSize(propsRef.current.blank, width);
         const canvas = document.createElement("canvas");
         canvas.width = size.width;
@@ -158,10 +158,11 @@ export const EngravingStage = forwardRef<
         drawStage(ctx, size.width, size.height, 1, propsRef.current, "export");
         url = canvas.toDataURL("image/png");
         const bytes = pngDataUrlBytes(url);
-        if (bytes != null && bytes <= MAX_PREVIEW_BYTES) return url;
-        width = Math.round(width * 0.8);
+        if (bytes != null && bytes <= MAX_PREVIEW_BYTES && url.length <= PREVIEW_PNG_MAX_CHARS) return url;
+        width = Math.round(width * 0.75);
       }
       if (!url) throw new Error("Preview failed");
+      if (url.length > PREVIEW_PNG_MAX_CHARS) throw new Error("The proof image is too large to send.");
       return url;
     },
   }));

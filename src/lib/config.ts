@@ -24,4 +24,7 @@ export const DEFAULT_EMAIL_FROM = "Quantum Engraving <orders@quantum-engraving.c
 
 export const MAX_PREVIEW_BYTES = 350 * 1024;
 
+/** Character cap for a proof data URL. Kept above the byte cap once it is base64-encoded. */
+export const PREVIEW_PNG_MAX_CHARS = 520_000;
+
 export const DEFAULT_DESIGN_LINK_HOURS = 72;

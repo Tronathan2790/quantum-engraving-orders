@@ -7,6 +7,38 @@ export type ReviewTrayLine = {
   payload: Record<string, unknown>;
 };
 
+export type PieceTarget = {
+  key: string;
+  name: string;
+  orderSku: string | null;
+  bundleId: string | null;
+};
+
+/**
+ * Changing the piece while a tray line is selected updates that line.
+ * The previous piece is not left behind as a second line.
+ */
+export function applyPieceToTray<T extends { id: string; name: string; choiceKey: string; line: Record<string, unknown> }>(
+  tray: T[],
+  activeTrayId: string | null,
+  next: PieceTarget,
+): { tray: T[]; activeTrayId: string | null } {
+  if (!activeTrayId) return { tray, activeTrayId: null };
+  return {
+    activeTrayId,
+    tray: tray.map((line) =>
+      line.id === activeTrayId
+        ? {
+            ...line,
+            name: next.name,
+            choiceKey: next.key,
+            line: { ...line.line, itemSku: next.orderSku, bundleId: next.bundleId },
+          }
+        : line,
+    ),
+  };
+}
+
 export type ReviewDraft = {
   name: string;
   total: string;
