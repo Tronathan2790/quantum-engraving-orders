@@ -2,13 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { EngravingStage, type StageHandle } from "@/components/designer/engraving-stage";
+import { EngravingStage, type StageHandle, type StageLayer } from "@/components/designer/engraving-stage";
 import { DesignerShell } from "@/components/designer/designer-shell";
 import { drawMotif } from "@/components/designer/draw-motif";
 import { CANVAS_FONT_FAMILY } from "@/app/design/font-loader";
 import { FONT_GROUPS, MOTIF_CATEGORIES, monogramLetter } from "@/lib/catalog";
 import {
-  initialLayers,
   placementStatus,
   type LayerBox,
 } from "@/lib/design-geometry";
@@ -42,7 +41,31 @@ import {
 } from "@/lib/motif-preview";
 import { visualForKey } from "@/lib/item-visuals";
 import { designTotalLabel, designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
-import { priceLine, unionArtworkAreaMm2, uploadFeeCents } from "@/lib/pricing-rules";
+import {
+  addCard,
+  addLayer,
+  badgeFor,
+  countLayers,
+  defaultLimits,
+  framingLine,
+  hasContent,
+  layerLabel,
+  layersOverlap,
+  legacyDraft,
+  limitsFromCatalog,
+  moveLayer,
+  placeLayer,
+  quoteLayers,
+  removeLayer,
+  selectionAfterRemove,
+  trayLineSummary,
+  undoRemove,
+  updateLayer,
+  type RemovedLayer,
+  type StudioLayer,
+  type StudioText,
+  type StudioUpload,
+} from "@/lib/studio-layers";
 import { safeRect } from "@/lib/design-geometry";
 import type { ByoMaterial, Order } from "@/lib/types";
 
@@ -52,6 +75,7 @@ type TrayLine = {
   total: string;
   choiceKey: string;
   motifView: MotifPreview;
+  studioLayers: StudioLayer[];
   line: Record<string, unknown>;
 };
 
@@ -94,22 +118,20 @@ export function DesignStudio({
   const startingKey =
     preselectedItemId && isKnownDesignItem(preselectedItemId) ? preselectedItemId : "QE-WG-1";
   const starting = resolveChoice(startingKey, byoCanvas);
-  const seeded = initialLayers(starting.blank);
+  const seeded = legacyDraft(starting.blank);
   const [choiceKey, setChoiceKey] = useState(starting.key);
-  const [text, setText] = useState("");
-  const [fontId, setFontId] = useState("great-vibes");
-  const [motifId, setMotifId] = useState<string | null>("hearts");
-  const [threshold, setThreshold] = useState(150);
-  const [contrast, setContrast] = useState(100);
-  const [invert, setInvert] = useState(false);
+  const [layers, setLayers] = useState<StudioLayer[]>(seeded.layers);
+  const [selectedId, setSelectedId] = useState<string | null>(seeded.selectedId);
+  const [limits, setLimits] = useState(defaultLimits());
+  const [undo, setUndo] = useState<RemovedLayer | null>(null);
+  const [addSheet, setAddSheet] = useState(false);
   const [itemViews, setItemViews] = useState<Record<string, MotifPreview>>({});
-  const [customImage, setCustomImage] = useState<HTMLImageElement | null>(null);
+  const imageMap = useRef(new Map<string, HTMLImageElement>());
+  const [imageVersion, setImageVersion] = useState(0);
   const [quantity, setQuantity] = useState(Math.min(24, Math.max(1, initialQuantity)));
   const [giftWrap, setGiftWrap] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [reviewPng, setReviewPng] = useState<string | null>(null);
-  const [uploadFingerprint, setUploadFingerprint] = useState<string | null>(null);
-  const [engravingArtwork, setEngravingArtwork] = useState<string | null>(null);
   const [blankFrame, setBlankFrame] = useState<{ key: string; image: HTMLImageElement | null } | null>(null);
   const [tray, setTray] = useState<TrayLine[]>([]);
   const [activeTrayId, setActiveTrayId] = useState<string | null>(null);
@@ -117,9 +139,6 @@ export function DesignStudio({
   const [name, setName] = useState(customerName);
   const [email, setEmail] = useState("");
   const [guides, setGuides] = useState(true);
-  const [textLayer, setTextLayer] = useState<LayerBox>(seeded.text);
-  const [motifLayer, setMotifLayer] = useState<LayerBox>(seeded.motif);
-  const [selected, setSelected] = useState<"text" | "motif">("text");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const stageRef = useRef<StageHandle>(null);
@@ -134,39 +153,54 @@ export function DesignStudio({
   const blank = choice.blank;
   const choices = designerChoices(publish, byoCanvas);
   const visibleChoices = choices.some((item) => item.key === choice.key) ? choices : [choice, ...choices];
+  const selectedLayer = layers.find((layer) => layer.id === selectedId) ?? null;
+  const fontId = selectedLayer?.type === "text" ? selectedLayer.fontId : "great-vibes";
   const fontFamily = CANVAS_FONT_FAMILY[fontId] ?? "serif";
-  const customMask = useMemo(() => {
-    if (!customImage || typeof document === "undefined") return null;
-    return maskFromImage(customImage, { threshold, contrast, invert });
-  }, [customImage, threshold, contrast, invert]);
-  const status = placementStatus(
-    blank,
-    text.trim() ? textLayer : null,
-    motifId ? motifLayer : null,
-  );
-  const artworkArea = unionArtworkAreaMm2([text.trim() ? textLayer : null, motifId ? motifLayer : null]);
-  const linePrice = priceLine({
+  const uploadActive = layers.some((layer) => layer.type === "upload");
+  const masks = useMemo(() => {
+    const next = new Map<string, HTMLCanvasElement>();
+    if (typeof document === "undefined") return next;
+    for (const layer of layers) {
+      if (layer.type !== "upload") continue;
+      const image = imageMap.current.get(layer.id);
+      if (!image) continue;
+      next.set(layer.id, maskFromImage(image, { threshold: layer.threshold, contrast: layer.contrast, invert: layer.invert }));
+    }
+    return next;
+  }, [layers, imageVersion]);
+  const stageLayers: StageLayer[] = layers.map((layer) => ({
+    id: layer.id,
+    kind: layer.type,
+    text: layer.type === "text" ? layer.text : "",
+    fontFamily: layer.type === "text" ? CANVAS_FONT_FAMILY[layer.fontId] ?? "serif" : "serif",
+    motifId: layer.type === "motif" ? layer.motifId : layer.type === "upload" ? "custom" : null,
+    box: layer.layout,
+    image: layer.type === "upload" ? imageMap.current.get(layer.id) ?? null : null,
+    mask: layer.type === "upload" ? masks.get(layer.id) ?? null : null,
+  }));
+  const contentBoxes = layers.flatMap((layer) => {
+    if (layer.type === "text" && !layer.text.trim()) return [];
+    if (layer.type === "upload" && !layer.artwork) return [];
+    return [layer.layout];
+  });
+  const status = placementStatus(blank, contentBoxes[0] ?? null, contentBoxes[1] ?? null, contentBoxes.slice(2));
+  const quote = quoteLayers({
+    layers,
     unitCents: choice.unitCents,
     sku: choice.orderSku,
     quantity,
-    areaMm2: artworkArea,
     giftWrap,
+    itemName: choice.name,
+    limits,
   });
-  const uploadCents = uploadFingerprint ? uploadFeeCents() : 0;
-  const price = linePrice.quote
-    ? giftWrap
-      ? "Quote + $7 AUD"
-      : choice.quoteLabel
-    : `$${(((linePrice.lineCents ?? 0) + uploadCents) / 100).toFixed(2)} AUD`;
-  const totals = designTotals(choice.unitCents, quantity, giftWrap);
-  const canSubmit = Boolean(text.trim() || (motifId && (motifId !== "custom" || customMask)));
+  const price = quote.totalLabel;
+  const canSubmit = hasContent(layers);
   const previewMemory: PreviewMemory = {
     items: itemViews,
     lines: Object.fromEntries(tray.map((line) => [line.id, line.motifView])),
   };
   const previewScope = { itemKey: choice.key, lineId: activeTrayId };
   const motifPreview = previewFor(previewMemory, previewScope);
-  const uploadActive = showMotifToggle(motifId);
 
   function commitPreview(view: MotifPreview) {
     const next = rememberPreview(previewMemory, previewScope, view);
@@ -188,10 +222,13 @@ export function DesignStudio({
 
   function applyChoice(key: string, canvas = byoCanvas) {
     const next = resolveChoice(key, canvas);
-    const layers = initialLayers(next.blank);
     setChoiceKey(next.key);
-    setTextLayer(layers.text);
-    setMotifLayer(layers.motif);
+    setLayers((current) =>
+      current.map((layer, index) => ({
+        ...layer,
+        layout: placeLayer(next.blank, layer.type, index === 0 ? null : current[index - 1].layout),
+      })),
+    );
   }
 
   function selectChoice(key: string) {
@@ -213,26 +250,13 @@ export function DesignStudio({
     }
     setActiveTrayId(line.id);
     applyChoice(line.choiceKey, canvas);
-    const artwork = savedArtwork(line.line);
-    if (artwork.motifId) {
-      setMotifId(artwork.motifId);
-      setSelected("motif");
+    if (line.studioLayers.length) {
+      setLayers(line.studioLayers);
+      setSelectedId(line.studioLayers[line.studioLayers.length - 1]?.id ?? null);
+      for (const layer of line.studioLayers) {
+        if (layer.type === "upload" && layer.artwork) rememberUploadImage(layer.id, layer.artwork);
+      }
     }
-    if (artwork.threshold != null) setThreshold(artwork.threshold);
-    if (artwork.motifId === "custom" && artwork.artwork) {
-      const requestId = motifRequest.current + 1;
-      motifRequest.current = requestId;
-      const image = new Image();
-      const src = artwork.artwork;
-      image.onload = () => {
-        if (motifRequest.current !== requestId) return;
-        setCustomImage(image);
-        setEngravingArtwork(src);
-      };
-      image.src = src;
-      return;
-    }
-    motifRequest.current += 1;
   }
 
   function commitEngravable() {
@@ -241,10 +265,44 @@ export function DesignStudio({
     setByoWidth(String(width));
     setByoHeight(String(height));
     if (choiceKey === BYO_KEY) {
-      const layers = initialLayers(byoBlank(width, height, surface.etch));
-      setTextLayer(layers.text);
-      setMotifLayer(layers.motif);
+      const nextBlank = byoBlank(width, height, surface.etch);
+      setLayers((current) =>
+        current.map((layer, index) => ({
+          ...layer,
+          layout: placeLayer(nextBlank, layer.type, index === 0 ? null : current[index - 1].layout),
+        })),
+      );
     }
+  }
+
+  function rememberUploadImage(id: string, src: string) {
+    const image = new Image();
+    image.onload = () => {
+      imageMap.current.set(id, image);
+      setImageVersion((value) => value + 1);
+    };
+    image.src = src;
+  }
+
+  function createLayer(kind: "text" | "motif" | "upload") {
+    const result = addLayer(layers, kind, blank, limits, fontId);
+    if ("error" in result) {
+      setError(result.error);
+      return;
+    }
+    setLayers(result.layers);
+    setSelectedId(result.selectedId);
+    setError(null);
+    setAddSheet(false);
+  }
+
+  function deleteLayer(id: string) {
+    const result = removeLayer(layers, id);
+    if (!result) return;
+    setLayers(result.layers);
+    setSelectedId(selectionAfterRemove(result.layers, result.removed, selectedId ?? ""));
+    setUndo(result.removed);
+    window.setTimeout(() => setUndo((current) => (current?.layer.id === result.removed.layer.id ? null : current)), 5000);
   }
 
   function onItemPhoto(file: File | undefined) {
@@ -284,34 +342,27 @@ export function DesignStudio({
     reader.onload = () => {
       const image = new Image();
       image.onload = () => {
-        setCustomImage(image);
-        setMotifId("custom");
-        setSelected("motif");
+        const src = typeof reader.result === "string" ? reader.result : null;
         commitPreview("colour");
-        setUploadFingerprint(`${file.name}:${file.size}:${image.width}x${image.height}`);
-        setEngravingArtwork(typeof reader.result === "string" ? reader.result : null);
-        const aspect = Math.max(0.05, image.width / Math.max(1, image.height));
-        const safe = safeRect(blank);
-        const cap = Math.max(8, Math.min(safe.w, safe.h) * 0.6);
-        let widthMm = cap;
-        let heightMm = cap / aspect;
-        if (heightMm > cap) {
-          heightMm = cap;
-          widthMm = cap * aspect;
-        }
-        widthMm = Math.min(widthMm, safe.w * 0.96);
-        heightMm = widthMm / aspect;
-        if (heightMm > safe.h * 0.96) {
-          heightMm = safe.h * 0.96;
-          widthMm = heightMm * aspect;
-        }
-        setMotifLayer({
-          cxMm: safe.x + safe.w / 2,
-          cyMm: safe.y + safe.h / 2,
-          widthMm: Math.max(8, widthMm),
-          heightMm: Math.max(8, heightMm),
-          rotationDeg: 0,
+        setLayers((current) => {
+          const selectedUpload = current.find((layer) => layer.id === selectedId && layer.type === "upload");
+          const targetId = selectedUpload?.id;
+          if (targetId) {
+            if (src) imageMap.current.set(targetId, image);
+            return updateLayer(current, targetId, {
+              artwork: src,
+              name: file.name,
+              layout: uploadLayout(image, blank, selectedUpload.layout),
+            });
+          }
+          const created = addLayer(current, "upload", blank, limits, fontId);
+          if ("error" in created) return current;
+          const id = created.selectedId;
+          if (src) imageMap.current.set(id, image);
+          setSelectedId(id);
+          return updateLayer(created.layers, id, { artwork: src, name: file.name, layout: uploadLayout(image, blank, created.layers.find((layer) => layer.id === id)?.layout ?? created.layers[0].layout) });
         });
+        setImageVersion((value) => value + 1);
       };
       image.onerror = () => setError("That image could not be read.");
       image.src = String(reader.result ?? "");
@@ -321,6 +372,9 @@ export function DesignStudio({
   }
 
   function payload(previewPng: string) {
+    const firstText = layers.find((layer): layer is StudioText => layer.type === "text" && Boolean(layer.text.trim()));
+    const firstMotif = layers.find((layer) => layer.type === "motif");
+    const firstUpload = layers.find((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artwork));
     return {
       customerName: name.trim() || customerName,
       customerEmail: email.trim() ? email.trim() : null,
@@ -337,19 +391,28 @@ export function DesignStudio({
             }
           : null,
       giftWrap,
-      text,
-      fontId,
-      motifId,
-      etchThreshold: motifId === "custom" ? threshold : null,
+      text: firstText?.text ?? "",
+      fontId: firstText?.fontId ?? "great-vibes",
+      motifId: firstMotif?.motifId ?? (firstUpload ? "custom" : null),
+      etchThreshold: firstUpload?.threshold ?? null,
       layout: {
-        text: text.trim() ? textLayer : null,
-        motif: motifId ? motifLayer : null,
+        text: firstText?.text.trim() ? firstText.layout : null,
+        motif: firstMotif?.layout ?? firstUpload?.layout ?? null,
       },
+      texts: layers
+        .filter((layer): layer is StudioText => layer.type === "text" && Boolean(layer.text.trim()))
+        .map((layer) => ({ text: layer.text, fontId: layer.fontId, layout: layer.layout })),
+      motifs: layers
+        .filter((layer): layer is Extract<StudioLayer, { type: "motif" }> => layer.type === "motif")
+        .map((layer) => ({ motifId: layer.motifId, layout: layer.layout })),
+      uploads: layers
+        .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artwork))
+        .map((layer) => ({ layout: layer.layout, etchThreshold: layer.threshold, engravingArtwork: layer.artwork })),
       customerNote: note.trim() || null,
       quantity,
       previewPng,
-      uploadFingerprint,
-      engravingArtwork: motifId === "custom" ? engravingArtwork : null,
+      uploadFingerprint: null,
+      engravingArtwork: firstUpload?.artwork ?? null,
     };
   }
 
@@ -414,11 +477,13 @@ export function DesignStudio({
   }
 
   const readout = useMemo(
-    () => [
-      { name: "Text", box: textLayer, active: selected === "text" },
-      { name: "Motif", box: motifId ? motifLayer : null, active: selected === "motif" },
-    ],
-    [textLayer, motifLayer, motifId, selected],
+    () =>
+      layers.map((layer) => ({
+        name: layerLabel(layers, layer.id),
+        box: layer.layout,
+        active: layer.id === selectedId,
+      })),
+    [layers, selectedId],
   );
 
   const activeTray = tray.find((line) => line.id === activeTrayId) ?? null;
@@ -434,6 +499,19 @@ export function DesignStudio({
     blankSession.current.begin(selectionKey);
   }
   const baseImage = stagePhoto ?? displayedBlank(blankSession.current, selectionKey, blankFrame);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/design/catalog", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((body: { layers?: Partial<ReturnType<typeof defaultLimits>> }) => {
+        if (!cancelled && body.layers) setLimits(limitsFromCatalog(body.layers));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const session = blankSession.current;
@@ -480,19 +558,13 @@ export function DesignStudio({
           blank={blank}
           itemPhoto={stagePhoto}
           baseImage={baseImage}
-          text={text}
-          fontFamily={fontFamily}
-          motifId={motifId}
-          customMask={customMask}
-          customImage={customImage}
+          layers={stageLayers}
+          selectedId={selectedId}
           motifPreview={motifPreview}
           showGuides={guides}
-          textLayer={textLayer}
-          motifLayer={motifLayer}
-          selected={selected}
-          onSelect={setSelected}
-          onTextLayer={setTextLayer}
-          onMotifLayer={setMotifLayer}
+          onSelect={setSelectedId}
+          onLayout={(id, layout) => setLayers((current) => moveLayer(current, id, layout))}
+          onRemove={deleteLayer}
         />
         <div className="pointer-events-none absolute inset-x-1 top-0 z-10 flex items-start justify-between">
           {uploadActive ? (
@@ -525,32 +597,51 @@ export function DesignStudio({
             Safe {blank.safeWidthMm} x {blank.safeHeightMm} mm
           </span>
           <span className="shrink-0 rounded-full border border-[#eccd8c]/25 px-2 py-0.5">
-            {Math.round(motifLayer.widthMm)} x {Math.round(motifLayer.heightMm)} mm
+            {Math.round(selectedLayer?.layout.widthMm ?? 0)} x {Math.round(selectedLayer?.layout.heightMm ?? 0)} mm
           </span>
         </p>
       ) : null}
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <button type="button" onClick={() => setSelected("text")} className={`min-h-12 rounded-2xl border-2 px-3 py-2 text-left ${selected === "text" ? "border-[#f2af48] bg-[#f2af48]/14" : "border-[#eccd8c]/20 bg-[#211912]"}`}>
-          <span className="block text-[11px] tracking-[0.14em] text-[#eccd8c] uppercase">Text</span>
-          <span className="mt-1 block truncate text-sm">{text.trim() || "No text yet"}</span>
+      <p className="mt-2 hidden text-xs leading-5 text-[#eccd8c] lg:block">{framingLine(limits)}</p>
+      <div className="mt-2 flex gap-2 overflow-x-auto lg:flex-wrap" aria-label="Layers">
+        {layers.map((layer) => {
+          const badge = badgeFor(layer, layers, limits);
+          const active = layer.id === selectedId;
+          return (
+            <div key={layer.id} className="relative w-[46%] shrink-0 lg:w-[calc(50%-4px)]">
+              <button
+                type="button"
+                onClick={() => setSelectedId(layer.id)}
+                className={`min-h-12 w-full rounded-2xl border-2 px-3 py-2 pr-8 text-left ${active ? "border-[#f2af48] bg-[#f2af48]/14" : "border-[#eccd8c]/20 bg-[#211912]"}`}
+              >
+                <span className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] tracking-[0.14em] text-[#eccd8c] uppercase">{layerLabel(layers, layer.id)}</span>
+                  {badge ? (
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] ${badge.extra ? "bg-[#f2af48] text-[#211912]" : "text-[#eccd8c]"}`}>{badge.label}</span>
+                  ) : null}
+                </span>
+                <span className="mt-1 block truncate text-sm">{layerCardText(layer)}</span>
+                {layer.type === "upload" && motifPreview === "colour" ? (
+                  <span className="mt-1 block text-xs leading-4 text-[#eccd8c]">{COLOUR_SUBTITLE}</span>
+                ) : null}
+              </button>
+              <button type="button" aria-label={`Remove ${layerLabel(layers, layer.id)}`} onClick={() => deleteLayer(layer.id)} className="absolute top-1 right-1 flex h-11 w-11 items-center justify-center text-sm text-[#eccd8c]">
+                x
+              </button>
+            </div>
+          );
+        })}
+        <button type="button" disabled={addCard("text", layers, limits).disabled} onClick={() => createLayer("text")} className="hidden min-h-12 w-[calc(50%-4px)] rounded-2xl border-2 border-dashed border-[#eccd8c]/40 px-3 py-2 text-left text-sm text-[#eccd8c] disabled:opacity-50 lg:block">
+          {addCard("text", layers, limits).label}
+          {addCard("text", layers, limits).reason ? <span className="mt-1 block text-xs">{addCard("text", layers, limits).reason}</span> : null}
         </button>
-        <button type="button" onClick={() => setSelected("motif")} className={`min-h-12 rounded-2xl border-2 px-3 py-2 text-left ${selected === "motif" ? "border-[#f2af48] bg-[#f2af48]/14" : "border-[#eccd8c]/20 bg-[#211912]"}`}>
-          <span className="flex items-center justify-between gap-2">
-            <span className="text-[11px] tracking-[0.14em] text-[#eccd8c] uppercase">Motif</span>
-            {motifId ? (
-              <span className="rounded border border-[#eccd8c]/30 px-1.5 py-0.5 text-[10px] tracking-wide text-[#eccd8c]">{VISIBLE_BADGE}</span>
-            ) : null}
-          </span>
-          <span className="mt-1 block truncate text-sm">{motifId === "custom" ? uploadFingerprint?.split(":")[0] || "Uploaded artwork" : motifId || "None"}</span>
-          {uploadActive && motifPreview === "colour" ? (
-            <span className="mt-1 block text-xs leading-4 text-[#eccd8c]">{COLOUR_SUBTITLE}</span>
-          ) : null}
-          {uploadActive && motifPreview === "engraved" ? (
-            <span className="mt-1 block text-xs leading-4 text-[#eccd8c] lg:hidden">{ENGRAVED_SUBTITLE}</span>
-          ) : null}
+        <button type="button" disabled={addCard("motif", layers, limits).disabled} onClick={() => createLayer("motif")} className="hidden min-h-12 w-[calc(50%-4px)] rounded-2xl border-2 border-dashed border-[#eccd8c]/40 px-3 py-2 text-left text-sm text-[#eccd8c] disabled:opacity-50 lg:block">
+          {addCard("motif", layers, limits).label}
+          {addCard("motif", layers, limits).reason ? <span className="mt-1 block text-xs">{addCard("motif", layers, limits).reason}</span> : null}
+        </button>
+        <button type="button" onClick={() => setAddSheet(true)} className="min-h-12 w-[46%] shrink-0 rounded-2xl border-2 border-dashed border-[#eccd8c]/40 px-3 py-2 text-left text-sm text-[#eccd8c] lg:hidden">
+          + Add
         </button>
       </div>
-      <p className="mt-2 text-xs text-[#eccd8c]">{price}</p>
       </div>
       <div>
 
@@ -711,23 +802,29 @@ export function DesignStudio({
         </p>
       ) : null}
 
-      <label className="mt-5 block text-sm font-medium" htmlFor="design-text">
+      <p className="mt-5 text-xs leading-5 text-[#eccd8c] lg:hidden">{framingLine(limits)}</p>
+      {selectedLayer ? (
+        <h2 className="mt-3 text-sm font-semibold text-[#f2af48]">Editing {layerLabel(layers, selectedLayer.id)}</h2>
+      ) : null}
+      {layersOverlap(layers) ? (
+        <p className="mt-2 text-xs text-[#eccd8c]">This overlaps another layer - both will be engraved.</p>
+      ) : null}
+      {selectedLayer?.type === "text" ? (
+      <label className="mt-3 block text-sm font-medium" htmlFor="design-text">
         Engraving text
         <textarea
           id="design-text"
-          value={text}
+          value={selectedLayer.text}
           maxLength={160}
           rows={2}
-          onChange={(event) => {
-            setText(event.target.value);
-            setSelected("text");
-          }}
+          onChange={(event) => setLayers((current) => updateLayer(current, selectedLayer.id, { text: event.target.value }))}
           placeholder="Names, a date, or a short line"
           className="mt-1.5 w-full rounded-xl border border-[#eccd8c]/25 bg-[#211912] px-3 py-2 text-base outline-none focus:border-[#f2af48]"
         />
       </label>
+      ) : null}
 
-      <section className="mt-5" aria-label="Fonts">
+      {selectedLayer?.type === "text" ? <section className="mt-5" aria-label="Fonts">
         <h2 className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Fonts</h2>
         <div className="mt-3 space-y-4">
           {FONT_GROUPS.map((group) => (
@@ -738,7 +835,7 @@ export function DesignStudio({
                   <button
                     key={font.id}
                     type="button"
-                    onClick={() => setFontId(font.id)}
+                    onClick={() => selectedLayer?.type === "text" && setLayers((current) => updateLayer(current, selectedLayer.id, { fontId: font.id }))}
                     style={{ fontFamily: CANVAS_FONT_FAMILY[font.id] }}
                     className={`rounded-xl border px-3 py-2 text-left text-base ${
                       fontId === font.id ? "border-[#f2af48] bg-[#f2af48]/15" : "border-[#eccd8c]/20 bg-[#211912]"
@@ -751,14 +848,11 @@ export function DesignStudio({
             </div>
           ))}
         </div>
-      </section>
+      </section> : null}
 
-      <section className="mt-5" aria-label="Motifs">
+      {selectedLayer?.type === "motif" ? <section className="mt-5" aria-label="Motifs">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Motifs</h2>
-          <button type="button" className={chip(motifId == null)} onClick={() => setMotifId(null)}>
-            None
-          </button>
         </div>
         <div className="mt-3 space-y-4">
           {MOTIF_CATEGORIES.map((category) => (
@@ -770,16 +864,14 @@ export function DesignStudio({
                     key={motif.id}
                     type="button"
                     onClick={() => {
-                      setMotifId(motif.id);
-                      setSelected("motif");
-                      setUploadFingerprint(null);
-                      setEngravingArtwork(null);
+                      if (selectedLayer?.type !== "motif") return;
+                      setLayers((current) => updateLayer(current, selectedLayer.id, { motifId: motif.id }));
                     }}
                     className={`flex items-center gap-2 rounded-xl border px-2 py-2 text-left text-sm ${
-                      motifId === motif.id ? "border-[#f2af48] bg-[#f2af48]/10" : "border-[#eccd8c]/20 bg-[#211912]"
+                      selectedLayer.motifId === motif.id ? "border-[#f2af48] bg-[#f2af48]/10" : "border-[#eccd8c]/20 bg-[#211912]"
                     }`}
                   >
-                    <MotifThumb id={motif.id} letter={monogramLetter(text)} />
+                    <MotifThumb id={motif.id} letter={monogramLetter(layers.filter((layer) => layer.type === "text").map((layer) => layer.text).join(" "))} />
                     <span>{motif.label}</span>
                   </button>
                 ))}
@@ -787,7 +879,7 @@ export function DesignStudio({
             </div>
           ))}
         </div>
-      </section>
+      </section> : null}
 
       <section className="mt-5 rounded-2xl border border-[#eccd8c]/20 bg-[#211912] p-3" aria-label="Artwork">
         {uploadActive ? (
@@ -803,34 +895,34 @@ export function DesignStudio({
             onChange={(event) => void onUpload(event.target.files?.[0])}
           />
         </label>
-        {motifId === "custom" ? (
+        {selectedLayer?.type === "upload" ? (
           <div className="mt-3">
             <p className="text-xs text-[#eccd8c]">{ADJUST_LABEL}</p>
             <label className="mt-3 block text-sm" htmlFor="etch-threshold">
-              Threshold: {threshold}
+              Threshold: {selectedLayer.threshold}
               <input
                 id="etch-threshold"
                 type="range"
                 min={1}
                 max={254}
-                value={threshold}
+                value={selectedLayer.threshold}
                 onChange={(event) => {
-                  setThreshold(Number(event.target.value));
+                  setLayers((current) => updateLayer(current, selectedLayer.id, { threshold: Number(event.target.value) }));
                   touchAdjust("threshold");
                 }}
                 className="mt-2 w-full accent-[#f2af48]"
               />
             </label>
             <label className="mt-3 block text-sm" htmlFor="etch-contrast">
-              Contrast: {contrast}
+              Contrast: {selectedLayer.contrast}
               <input
                 id="etch-contrast"
                 type="range"
                 min={0}
                 max={200}
-                value={contrast}
+                value={selectedLayer.contrast}
                 onChange={(event) => {
-                  setContrast(Number(event.target.value));
+                  setLayers((current) => updateLayer(current, selectedLayer.id, { contrast: Number(event.target.value) }));
                   touchAdjust("contrast");
                 }}
                 className="mt-2 w-full accent-[#f2af48]"
@@ -838,20 +930,25 @@ export function DesignStudio({
             </label>
             <button
               type="button"
-              aria-pressed={invert}
+              aria-pressed={selectedLayer.invert}
               onClick={() => {
-                setInvert((value) => !value);
+                setLayers((current) => updateLayer(current, selectedLayer.id, { invert: !selectedLayer.invert }));
                 touchAdjust("invert");
               }}
-              className={`mt-3 ${chip(invert)}`}
+              className={`mt-3 ${chip(selectedLayer.invert)}`}
             >
               Invert
             </button>
             <p className="mt-2 text-xs text-[#eccd8c]">Dark parts of the image become the etch.</p>
           </div>
         ) : (
-          <p className="mt-2 text-xs text-[#eccd8c]">A custom logo is converted to a monochrome laser etch.</p>
+          <p className="mt-2 text-xs text-[#eccd8c]">A custom logo is its own layer. It is not one of the included motifs.</p>
         )}
+        {selectedLayer ? (
+          <button type="button" className="mt-3 text-sm text-[#eccd8c] underline" onClick={() => deleteLayer(selectedLayer.id)}>
+            Remove this layer
+          </button>
+        ) : null}
       </section>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -943,7 +1040,7 @@ export function DesignStudio({
           <div className="mt-3 space-y-1 text-sm">
             <p className="flex justify-between">
               <span>Item</span>
-              <span>{totals.itemTotalCents == null ? choice.quoteLabel : `$${(totals.itemTotalCents / 100).toFixed(2)}`}</span>
+              <span>{choice.unitCents == null ? choice.quoteLabel : `$${((choice.unitCents * quantity) / 100).toFixed(2)}`}</span>
             </p>
             <p className="flex justify-between">
               <span>Gift-ready wrap</span>
@@ -967,9 +1064,10 @@ export function DesignStudio({
                 type="button"
                 onClick={() => showTrayLine(line)}
                 aria-pressed={line.id === activeTrayId}
-                className={`min-w-0 flex-1 truncate text-left ${line.id === activeTrayId ? "text-[#f2af48]" : ""}`}
+                className={`min-w-0 flex-1 text-left ${line.id === activeTrayId ? "text-[#f2af48]" : ""}`}
               >
-                {line.name}
+                <span className="block truncate">{line.name}</span>
+                <span className="block truncate text-xs text-[#eccd8c]">{trayLineSummary(line.studioLayers, limits)}</span>
               </button>
               <span className="text-[#f2af48]">{line.total}</span>
               <button
@@ -986,10 +1084,24 @@ export function DesignStudio({
             </li>
           ))}
         </ul>
+        <div className="mt-4 space-y-1 text-sm" aria-label="Price breakdown">
+          {quote.rows.map((row) => (
+            <p key={row.label} className="flex justify-between gap-3">
+              <span className={row.label === "Item total" ? "font-semibold text-[#f2af48]" : "text-[#eccd8c]"}>{row.label}</span>
+              <span className={row.label === "Item total" ? "font-semibold text-[#f2af48]" : ""}>{row.value}</span>
+            </p>
+          ))}
+        </div>
+        {!canSubmit ? <p className="mt-2 text-xs text-[#eccd8c]">Add some text or a motif first</p> : null}
         <button
           type="button"
-          className="mt-3 h-11 w-full rounded-xl border border-[#f2af48] text-sm font-semibold text-[#f2af48]"
+          disabled={!canSubmit}
+          className="mt-3 h-11 w-full rounded-xl border border-[#f2af48] text-sm font-semibold text-[#f2af48] disabled:opacity-50"
           onClick={() => {
+            if (!hasContent(layers)) {
+              setError("Add some text or a motif first");
+              return;
+            }
             void (async () => {
               const preview = await stageRef.current?.exportPng();
               if (!preview) return;
@@ -999,7 +1111,7 @@ export function DesignStudio({
               const motifView = previewFor(previewMemory, { itemKey: choice.key, lineId: activeTrayId });
               setTray((current) => [
                 ...current,
-                { id, name: choice.name, total: price, choiceKey: choice.key, motifView, line: payload(preview) },
+                { id, name: choice.name, total: price, choiceKey: choice.key, motifView, studioLayers: layers, line: payload(preview) },
               ]);
             })();
           }}
@@ -1022,6 +1134,34 @@ export function DesignStudio({
         </button>
       </div>
 
+      {undo ? (
+        <div className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#eccd8c]/30 bg-[#211912] px-4 py-2 text-sm">
+          <span>{undo.label} removed - Undo</span>
+          <button
+            type="button"
+            className="font-semibold text-[#f2af48]"
+            onClick={() => {
+              setLayers((current) => undoRemove(current, undo));
+              setSelectedId(undo.layer.id);
+              setUndo(null);
+            }}
+          >
+            Undo
+          </button>
+        </div>
+      ) : null}
+      {addSheet ? (
+        <div className="fixed inset-0 z-50 flex items-end bg-black/50 lg:hidden">
+          <div className="w-full rounded-t-3xl bg-[#211912] p-4">
+            <button type="button" className="h-12 w-full text-left" onClick={() => createLayer("text")}>{addCard("text", layers, limits).label}</button>
+            <button type="button" className="h-12 w-full text-left" onClick={() => createLayer("motif")}>{addCard("motif", layers, limits).label}</button>
+            {addCard("text", layers, limits).reason ? <p className="text-xs text-[#eccd8c]">{addCard("text", layers, limits).reason}</p> : null}
+            {addCard("motif", layers, limits).reason ? <p className="text-xs text-[#eccd8c]">{addCard("motif", layers, limits).reason}</p> : null}
+            <button type="button" className="mt-2 h-12 w-full rounded-xl border border-[#eccd8c]/30" onClick={() => setAddSheet(false)}>Cancel</button>
+          </div>
+        </div>
+      ) : null}
+
       {reviewing && reviewPng ? (
         <ReviewPanel
           png={reviewPng}
@@ -1038,9 +1178,9 @@ export function DesignStudio({
             unitCents: choice.unitCents,
             giftWrap,
             quoteLabel: choice.quoteLabel,
-            text,
-            fontLabel: fontId,
-            motifLabel: motifId,
+            text: layers.filter((layer): layer is StudioText => layer.type === "text" && Boolean(layer.text.trim())).map((layer) => layer.text).join("\n"),
+            fontLabel: layers.find((layer) => layer.type === "text")?.type === "text" ? fontId : fontId,
+            motifLabel: layers.filter((layer) => layer.type === "motif").map((layer) => layer.motifId).concat(layers.filter((layer) => layer.type === "upload").map(() => "upload")).join(", ") || null,
             textLayout: null,
             motifLayout: null,
             safeArea: `${blank.safeWidthMm} x ${blank.safeHeightMm} mm`,
@@ -1147,6 +1287,34 @@ function imageUploadError(file: File | undefined): string | null {
   if (!ALLOWED_IMAGE_TYPES.has(file.type)) return "Upload a PNG, JPG, WebP, or GIF image.";
   if (file.size > 8 * 1024 * 1024) return "That image is too large. Use a file under 8 MB.";
   return null;
+}
+
+function uploadLayout(image: HTMLImageElement, blank: { faceWidthMm: number; faceHeightMm: number; safeWidthMm: number; safeHeightMm: number }, fallback: { cxMm: number; cyMm: number; widthMm: number; heightMm: number; rotationDeg: number }) {
+  const aspect = Math.max(0.05, image.width / Math.max(1, image.height));
+  const cap = Math.max(8, Math.min(blank.safeWidthMm, blank.safeHeightMm) * 0.6);
+  let widthMm = cap;
+  let heightMm = cap / aspect;
+  if (heightMm > cap) {
+    heightMm = cap;
+    widthMm = cap * aspect;
+  }
+  widthMm = Math.min(widthMm, blank.safeWidthMm * 0.96);
+  heightMm = widthMm / aspect;
+  if (heightMm > blank.safeHeightMm * 0.96) {
+    heightMm = blank.safeHeightMm * 0.96;
+    widthMm = heightMm * aspect;
+  }
+  return {
+    ...fallback,
+    widthMm: Math.max(8, widthMm),
+    heightMm: Math.max(8, heightMm),
+  };
+}
+
+function layerCardText(layer: StudioLayer): string {
+  if (layer.type === "text") return layer.text.trim() || "No text yet";
+  if (layer.type === "motif") return layer.motifId;
+  return layer.name || "Uploaded artwork";
 }
 
 function savedArtwork(line: Record<string, unknown>): {

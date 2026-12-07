@@ -15,29 +15,23 @@ export type StageHandle = {
   exportPng: () => Promise<string>;
 };
 
-type LayerName = "text" | "motif";
-
 type Face = { x: number; y: number; w: number; h: number; scale: number };
 
+export type StageLayer = {
+  id: string;
+  kind: "text" | "motif" | "upload";
+  text: string;
+  fontFamily: string;
+  motifId: string | null;
+  box: LayerBox;
+  image: HTMLImageElement | null;
+  mask: HTMLCanvasElement | null;
+};
+
 type Drag =
-  | {
-      kind: "move";
-      layer: LayerName;
-      origin: LayerBox;
-      startPx: { x: number; y: number };
-    }
-  | {
-      kind: "resize";
-      layer: LayerName;
-      origin: LayerBox;
-      startDist: number;
-    }
-  | {
-      kind: "rotate";
-      layer: LayerName;
-      origin: LayerBox;
-      startAngle: number;
-    };
+  | { kind: "move"; id: string; origin: LayerBox; startPx: { x: number; y: number } }
+  | { kind: "resize"; id: string; origin: LayerBox; startDist: number }
+  | { kind: "rotate"; id: string; origin: LayerBox; startAngle: number };
 
 const ETCH: Record<EtchMode, string> = {
   "frosted-glass": "rgba(255,255,255,0.94)",
@@ -53,39 +47,27 @@ export const EngravingStage = forwardRef<
   {
     blank: Blank;
     itemPhoto?: HTMLImageElement | null;
-    text: string;
-    fontFamily: string;
-    motifId: string | null;
-    customMask: HTMLCanvasElement | null;
-    customImage?: HTMLImageElement | null;
+    layers: StageLayer[];
+    selectedId: string | null;
     motifPreview?: MotifPreview;
     baseImage?: HTMLImageElement | null;
     showGuides: boolean;
-    textLayer: LayerBox;
-    motifLayer: LayerBox;
-    selected: LayerName;
-    onSelect: (layer: LayerName) => void;
-    onTextLayer: (box: LayerBox) => void;
-    onMotifLayer: (box: LayerBox) => void;
+    onSelect: (id: string) => void;
+    onLayout: (id: string, box: LayerBox) => void;
+    onRemove: (id: string) => void;
   }
 >(function EngravingStage(
   {
     blank,
     itemPhoto = null,
-    text,
-    fontFamily,
-    motifId,
-    customMask,
-    customImage = null,
+    layers,
+    selectedId,
     motifPreview = "colour",
     baseImage = null,
     showGuides,
-    textLayer,
-    motifLayer,
-    selected,
     onSelect,
-    onTextLayer,
-    onMotifLayer,
+    onLayout,
+    onRemove,
   },
   ref,
 ) {
@@ -94,38 +76,26 @@ export const EngravingStage = forwardRef<
   const propsRef = useRef({
     blank,
     itemPhoto,
-    text,
-    fontFamily,
-    motifId,
-    customMask,
-    customImage,
+    layers,
+    selectedId,
     motifPreview,
     baseImage,
     showGuides,
-    textLayer,
-    motifLayer,
-    selected,
     onSelect,
-    onTextLayer,
-    onMotifLayer,
+    onLayout,
+    onRemove,
   });
   propsRef.current = {
     blank,
     itemPhoto,
-    text,
-    fontFamily,
-    motifId,
-    customMask,
-    customImage,
+    layers,
+    selectedId,
     motifPreview,
     baseImage,
     showGuides,
-    textLayer,
-    motifLayer,
-    selected,
     onSelect,
-    onTextLayer,
-    onMotifLayer,
+    onLayout,
+    onRemove,
   };
 
   useEffect(() => {
@@ -165,25 +135,17 @@ export const EngravingStage = forwardRef<
     blank,
     itemPhoto,
     baseImage,
-    text,
-    fontFamily,
-    motifId,
-    customMask,
-    customImage,
+    layers,
+    selectedId,
     motifPreview,
     showGuides,
-    textLayer,
-    motifLayer,
-    selected,
   ]);
 
   useImperativeHandle(ref, () => ({
     async exportPng() {
       await document.fonts.ready;
-      const family = propsRef.current.fontFamily;
-      if (family) {
-        await document.fonts.load(`500 64px ${family}`).catch(() => undefined);
-      }
+      const families = propsRef.current.layers.map((layer) => layer.fontFamily).filter(Boolean);
+      await Promise.all(families.map((family) => document.fonts.load(`500 64px ${family}`).catch(() => undefined)));
       let width = 600;
       let url = "";
       while (width >= 240) {
@@ -216,21 +178,26 @@ export const EngravingStage = forwardRef<
     const current = propsRef.current;
     const point = pointFrom(event);
     const face = faceRect(event.currentTarget.clientWidth, event.currentTarget.clientHeight, current.blank);
-    const hit = hitTest(point, face, current);
+    const hit = hitTest(point, face, current.layers, current.selectedId);
     if (!hit) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    current.onSelect(hit.layer);
-    const origin = hit.layer === "text" ? current.textLayer : current.motifLayer;
+    if (hit.handle === "remove") {
+      current.onRemove(hit.id);
+      return;
+    }
+    current.onSelect(hit.id);
+    const origin = current.layers.find((layer) => layer.id === hit.id)?.box;
+    if (!origin) return;
     if (hit.handle === "move") {
-      dragRef.current = { kind: "move", layer: hit.layer, origin, startPx: point };
+      dragRef.current = { kind: "move", id: hit.id, origin, startPx: point };
       return;
     }
     const geom = layerGeometry(origin, face);
     if (hit.handle === "resize") {
       dragRef.current = {
         kind: "resize",
-        layer: hit.layer,
+        id: hit.id,
         origin,
         startDist: Math.max(12, Math.hypot(point.x - geom.cx, point.y - geom.cy)),
       };
@@ -238,7 +205,7 @@ export const EngravingStage = forwardRef<
     }
     dragRef.current = {
       kind: "rotate",
-      layer: hit.layer,
+      id: hit.id,
       origin,
       startAngle: Math.atan2(point.y - geom.cy, point.x - geom.cx),
     };
@@ -247,6 +214,7 @@ export const EngravingStage = forwardRef<
   function onPointerMove(event: PointerEvent<HTMLCanvasElement>) {
     const drag = dragRef.current;
     if (!drag) return;
+    event.preventDefault();
     const current = propsRef.current;
     const point = pointFrom(event);
     const face = faceRect(event.currentTarget.clientWidth, event.currentTarget.clientHeight, current.blank);
@@ -273,9 +241,7 @@ export const EngravingStage = forwardRef<
         rotationDeg: drag.origin.rotationDeg + ((angle - drag.startAngle) * 180) / Math.PI,
       };
     }
-    next = clampBox(next, current.blank);
-    if (drag.layer === "text") current.onTextLayer(next);
-    else current.onMotifLayer(next);
+    current.onLayout(drag.id, clampBox(next, current.blank));
   }
 
   function endDrag() {
@@ -338,38 +304,32 @@ function clamp(value: number, min: number, max: number): number {
 function hitTest(
   point: { x: number; y: number },
   face: Face,
-  current: {
-    textLayer: LayerBox;
-    motifLayer: LayerBox;
-    motifId: string | null;
-    selected: LayerName;
-  },
-): { layer: LayerName; handle: "move" | "resize" | "rotate" } | null {
-  const layers: LayerName[] = current.selected === "text" ? ["text", "motif"] : ["motif", "text"];
-  const selectedBox = current.selected === "text" ? current.textLayer : current.motifLayer;
-  const selectedActive = current.selected === "text" || current.motifId != null;
-  if (selectedActive) {
-    const handle = hitHandles(point, layerGeometry(selectedBox, face));
-    if (handle) return { layer: current.selected, handle };
+  layers: StageLayer[],
+  selectedId: string | null,
+): { id: string; handle: "move" | "resize" | "rotate" | "remove" } | null {
+  const selected = layers.find((layer) => layer.id === selectedId);
+  if (selected) {
+    const handle = hitHandles(point, layerGeometry(selected.box, face));
+    if (handle) return { id: selected.id, handle };
   }
-  for (const layer of layers) {
-    if (layer === "motif" && current.motifId == null) continue;
-    const box = layer === "text" ? current.textLayer : current.motifLayer;
-    if (insideLayer(point, layerGeometry(box, face))) return { layer, handle: "move" };
+  for (let index = layers.length - 1; index >= 0; index -= 1) {
+    const layer = layers[index];
+    if (insideLayer(point, layerGeometry(layer.box, face))) return { id: layer.id, handle: "move" };
   }
   return null;
 }
 
-function hitHandles(point: { x: number; y: number }, geom: ReturnType<typeof layerGeometry>): "resize" | "rotate" | null {
+function hitHandles(
+  point: { x: number; y: number },
+  geom: ReturnType<typeof layerGeometry>,
+): "resize" | "rotate" | "remove" | null {
+  const radius = 22;
   const rotate = localPoint(geom, 0, -geom.h / 2 - 26);
-  if (Math.hypot(point.x - rotate.x, point.y - rotate.y) <= 16) return "rotate";
-  const corners = [
-    localPoint(geom, geom.w / 2, geom.h / 2),
-    localPoint(geom, -geom.w / 2, geom.h / 2),
-    localPoint(geom, geom.w / 2, -geom.h / 2),
-    localPoint(geom, -geom.w / 2, -geom.h / 2),
-  ];
-  if (corners.some((corner) => Math.hypot(point.x - corner.x, point.y - corner.y) <= 16)) return "resize";
+  if (Math.hypot(point.x - rotate.x, point.y - rotate.y) <= radius) return "rotate";
+  const remove = localPoint(geom, geom.w / 2, -geom.h / 2);
+  if (Math.hypot(point.x - remove.x, point.y - remove.y) <= radius) return "remove";
+  const scale = localPoint(geom, geom.w / 2, geom.h / 2);
+  if (Math.hypot(point.x - scale.x, point.y - scale.y) <= radius) return "resize";
   return null;
 }
 
@@ -392,61 +352,12 @@ function localPoint(geom: ReturnType<typeof layerGeometry>, dx: number, dy: numb
 type DrawInput = {
   blank: Blank;
   itemPhoto: HTMLImageElement | null;
-  text: string;
-  fontFamily: string;
-  motifId: string | null;
-  customMask: HTMLCanvasElement | null;
-  customImage: HTMLImageElement | null;
+  layers: StageLayer[];
+  selectedId: string | null;
   motifPreview: MotifPreview;
   baseImage: HTMLImageElement | null;
   showGuides: boolean;
-  textLayer: LayerBox;
-  motifLayer: LayerBox;
-  selected: LayerName;
-  extraTextLayers?: Array<{ id: string; text: string; fontFamily: string; box: LayerBox }>;
-  extraMotifLayers?: MotifDrawLayer[];
 };
-
-type MotifDrawLayer = {
-  id: string;
-  kind: MotifLayerKind;
-  motifId: string;
-  box: LayerBox;
-  image: HTMLImageElement | null;
-  mask: HTMLCanvasElement | null;
-};
-
-/** One entry per motif. Extra layers append here when a piece can hold more than one. */
-function motifDrawLayers(input: DrawInput): MotifDrawLayer[] {
-  const layers: MotifDrawLayer[] = [];
-  if (input.motifId) {
-    layers.push({
-      id: "motif",
-      kind: input.motifId === "custom" ? "upload" : "builtin",
-      motifId: input.motifId,
-      box: input.motifLayer,
-      image: input.customImage,
-      mask: input.customMask,
-    });
-  }
-  layers.push(...(input.extraMotifLayers ?? []));
-  return layers;
-}
-
-function textDrawLayers(
-  input: DrawInput,
-  mode: "edit" | "export",
-): Array<{ id: string; text: string; fontFamily: string; box: LayerBox }> {
-  const layers: Array<{ id: string; text: string; fontFamily: string; box: LayerBox }> = [];
-  if (input.text.trim() || mode === "edit") {
-    layers.push({ id: "text", text: input.text, fontFamily: input.fontFamily, box: input.textLayer });
-  }
-  for (const layer of input.extraTextLayers ?? []) {
-    if (!layer.text.trim() && mode !== "edit") continue;
-    layers.push(layer);
-  }
-  return layers;
-}
 
 function drawStage(
   ctx: CanvasRenderingContext2D,
@@ -466,9 +377,17 @@ function drawStage(
   ctx.beginPath();
   ctx.rect(face.x, face.y, face.w, face.h);
   ctx.clip();
-  for (const layer of motifDrawLayers(input)) {
+  const letter = monogramLetter(input.layers.filter((layer) => layer.kind === "text").map((layer) => layer.text).join(" "));
+  for (const layer of input.layers) {
+    if (layer.kind !== "text" && mode === "export" && layer.kind === "motif" && !layer.motifId) continue;
     drawLayer(ctx, face, layer.box, () => {
-      const paint = paintForLayer(layer.kind, input.motifPreview, mode);
+      if (layer.kind === "text") {
+        if (!layer.text.trim() && mode !== "edit") return;
+        drawEngravedText(ctx, input, face, mode, layer);
+        return;
+      }
+      const kind: MotifLayerKind = layer.kind === "upload" ? "upload" : "builtin";
+      const paint = paintForLayer(kind, input.motifPreview, mode);
       if (paint === "colour" && layer.image) {
         drawColourUpload(ctx, layer.image, layer.box, face);
         return;
@@ -477,34 +396,25 @@ function drawStage(
         drawMask(ctx, layer.mask, layer.box, face, etch);
         return;
       }
-      if (layer.kind === "builtin") {
+      if (layer.motifId && layer.motifId !== "custom") {
         ctx.fillStyle = etch;
         ctx.strokeStyle = etch;
-        drawMotif(
-          ctx,
-          layer.motifId,
-          layer.box.widthMm * face.scale,
-          layer.box.heightMm * face.scale,
-          monogramLetter(input.text),
-          input.fontFamily || "serif",
-        );
+        drawMotif(ctx, layer.motifId, layer.box.widthMm * face.scale, layer.box.heightMm * face.scale, letter, layer.fontFamily || "serif");
       }
     });
   }
-  for (const layer of textDrawLayers(input, mode)) {
-    drawLayer(ctx, face, layer.box, () => {
-      drawEngravedText(ctx, input, face, mode, layer);
-    });
+  if (mode === "edit" && input.showGuides) {
+    drawGuide(ctx, face, input.blank);
+    for (const layer of input.layers) {
+      if (layer.id === input.selectedId) continue;
+      drawFaintOutline(ctx, layerGeometry(layer.box, face));
+    }
   }
-  if (mode === "edit" && input.showGuides) drawGuide(ctx, face, input.blank);
   ctx.restore();
 
   if (mode === "edit") {
-    const active = input.selected === "text" || input.motifId != null;
-    const box = input.selected === "text" ? input.textLayer : input.motifLayer;
-    if (active && (input.selected === "text" || input.motifId)) {
-      drawHandles(ctx, layerGeometry(box, face));
-    }
+    const selected = input.layers.find((layer) => layer.id === input.selectedId);
+    if (selected) drawSelection(ctx, layerGeometry(selected.box, face));
   }
 }
 
@@ -522,11 +432,7 @@ function drawEngravedText(
   input: DrawInput,
   face: Face,
   mode: "edit" | "export",
-  layer: { text: string; fontFamily: string; box: LayerBox } = {
-    text: input.text,
-    fontFamily: input.fontFamily,
-    box: input.textLayer,
-  },
+  layer: { text: string; fontFamily: string; box: LayerBox },
 ) {
   const content = layer.text.trim();
   const shown = content || (mode === "edit" ? "Your text" : "");
@@ -597,30 +503,43 @@ function drawGuide(ctx: CanvasRenderingContext2D, face: Face, blank: Blank) {
   ctx.restore();
 }
 
-function drawHandles(ctx: CanvasRenderingContext2D, geom: ReturnType<typeof layerGeometry>) {
+function drawFaintOutline(ctx: CanvasRenderingContext2D, geom: ReturnType<typeof layerGeometry>) {
+  ctx.save();
+  ctx.strokeStyle = "rgba(236,205,140,0.35)";
+  ctx.lineWidth = 1;
+  roundedRect(ctx, geom, geom.w, geom.h);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSelection(ctx: CanvasRenderingContext2D, geom: ReturnType<typeof layerGeometry>) {
   ctx.save();
   ctx.strokeStyle = "#f2af48";
   ctx.fillStyle = "#211912";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 2]);
   roundedRect(ctx, geom, geom.w, geom.h);
   ctx.stroke();
+  ctx.setLineDash([]);
   const rotate = localPoint(geom, 0, -geom.h / 2 - 26);
-  ctx.beginPath();
-  ctx.moveTo(geom.cx, geom.cy - Math.cos(geom.rot) * (geom.h / 2));
   const top = localPoint(geom, 0, -geom.h / 2);
+  ctx.beginPath();
   ctx.moveTo(top.x, top.y);
   ctx.lineTo(rotate.x, rotate.y);
   ctx.stroke();
   dot(ctx, rotate.x, rotate.y);
-  for (const corner of [
-    localPoint(geom, geom.w / 2, geom.h / 2),
-    localPoint(geom, -geom.w / 2, geom.h / 2),
-    localPoint(geom, geom.w / 2, -geom.h / 2),
-    localPoint(geom, -geom.w / 2, -geom.h / 2),
-  ]) {
-    dot(ctx, corner.x, corner.y);
-  }
+  dot(ctx, localPoint(geom, geom.w / 2, geom.h / 2).x, localPoint(geom, geom.w / 2, geom.h / 2).y);
+  const remove = localPoint(geom, geom.w / 2, -geom.h / 2);
+  ctx.beginPath();
+  ctx.arc(remove.x, remove.y, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(remove.x - 3, remove.y - 3);
+  ctx.lineTo(remove.x + 3, remove.y + 3);
+  ctx.moveTo(remove.x + 3, remove.y - 3);
+  ctx.lineTo(remove.x - 3, remove.y + 3);
+  ctx.stroke();
   ctx.restore();
 }
 

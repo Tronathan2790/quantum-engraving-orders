@@ -48,6 +48,12 @@ export function audToCents(aud: number): number {
 }
 
 export function layerLimits(env: NodeJS.ProcessEnv = process.env): {
+  includedTextLayers: number;
+  includedMotifLayers: number;
+  extraTextLayerPriceAud: number;
+  extraMotifLayerPriceAud: number;
+  maxTextLayers: number;
+  maxMotifLayers: number;
   maxTextPerPiece: number;
   maxMotifsPerPiece: number;
   extraTextFeeAud: number;
@@ -57,6 +63,12 @@ export function layerLimits(env: NodeJS.ProcessEnv = process.env): {
 } {
   const config = pricingConfig(env);
   return {
+    includedTextLayers: 1,
+    includedMotifLayers: 1,
+    extraTextLayerPriceAud: config.extraTextFeeAud,
+    extraMotifLayerPriceAud: config.extraMotifFeeAud,
+    maxTextLayers: config.maxTextPerPiece,
+    maxMotifLayers: config.maxMotifsPerPiece,
     maxTextPerPiece: config.maxTextPerPiece,
     maxMotifsPerPiece: config.maxMotifsPerPiece,
     extraTextFeeAud: config.extraTextFeeAud,
