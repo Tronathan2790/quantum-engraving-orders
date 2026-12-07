@@ -368,6 +368,88 @@ describe("email templates", () => {
     expect(single.html).not.toContain("bamboo board are now");
   });
 
+  it("names every layer and itemises fees so the unit plus add-ons match", () => {
+    const layout = {
+      text: { cxMm: 40, cyMm: 40, widthMm: 30, heightMm: 10, rotationDeg: 0 },
+      motif: { cxMm: 40, cyMm: 70, widthMm: 20, heightMm: 20, rotationDeg: 0 },
+    };
+    const specs = {
+      ...orderFixture().designSpecs!,
+      text: "Hello",
+      font: { id: "great-vibes", label: "Elegant Calligraphy", family: "Great Vibes" },
+      motif: { id: "hearts", label: "Hearts", threshold: null },
+      layout,
+      texts: [
+        {
+          id: "text-1",
+          text: "Hello",
+          font: { id: "great-vibes", label: "Elegant Calligraphy", family: "Great Vibes" },
+          layout: layout.text,
+        },
+        {
+          id: "text-2",
+          text: "Again",
+          font: { id: "outfit", label: "Clean Sans", family: "Outfit" },
+          layout: { ...layout.text, cyMm: 55 },
+        },
+      ],
+      motifs: [{ id: "motif-1", motifId: "hearts", label: "Hearts", layout: layout.motif }],
+      pricing: {
+        areaMm2: 1200,
+        coverageLabel: "Medium" as const,
+        coverageCents: 800,
+        uploadCents: 1200,
+        textFeeCents: 400,
+        motifFeeCents: 0,
+        wrapCents: 0,
+        baseCents: 3900,
+      },
+    };
+    const line = {
+      lineId: "line_1",
+      sku: "QE-BB-M",
+      name: "Bamboo Board (24 x 24 cm)",
+      quantity: 1,
+      text: "Hello",
+      fontLabel: "Elegant Calligraphy",
+      motifLabel: "Hearts",
+      giftWrap: false,
+      baseCents: 3900,
+      coverageCents: 800,
+      coverageLabel: "Medium",
+      wrapCents: 0,
+      lineCents: 5100,
+      quote: false,
+      previewPng: null,
+      byo: null,
+      specs,
+    };
+    const order = orderFixture({
+      itemSku: "QE-BB-M",
+      itemName: "Bamboo Board (24 x 24 cm)",
+      amountDueCents: 6300,
+      priceAud: 63,
+      designSpecs: specs,
+      orderItems: [line],
+    });
+    const confirmation = renderOrderConfirmation(order);
+    const receipt = renderPaidInvoice(order);
+    for (const mail of [confirmation, receipt]) {
+      expect(mail.text).toContain("Elegant Calligraphy");
+      expect(mail.text).toContain("Clean Sans");
+      expect(mail.text).toContain("Hearts");
+      expect(mail.text).not.toContain("great-vibes");
+      expect(mail.text).not.toContain("outfit");
+      expect(mail.html).toContain("Clean Sans");
+      expect(mail.html).toContain("Hearts");
+    }
+    expect(receipt.text).toContain("Unit price: $39.00");
+    expect(receipt.text).toContain("Size (Medium): +$8.00 AUD");
+    expect(receipt.text).toContain("Extra layers: +$4.00 AUD");
+    expect(receipt.text).toContain("Artwork: +$12.00 AUD");
+    expect(3900 + 800 + 400 + 1200).toBe(order.amountDueCents);
+  });
+
   it("keeps email image links on https except for localhost", () => {
     process.env.PUBLIC_BASE_URL = "http://example.com";
     expect(publicBaseUrl()).toBe("https://quantum-engraving.com");

@@ -6,9 +6,9 @@ import { GET as exportSvg } from "@/app/api/orders/[id]/export/svg/route";
 import { BLANKS, blankBySku } from "@/lib/catalog";
 import { resetDbForTests } from "@/lib/db";
 import { initialLayers, type LayerBox } from "@/lib/design-geometry";
-import { designFingerprint, layerLimitError, normalizeDesignSpecs } from "@/lib/design-layers";
+import { designFeeKey, designFingerprint, layerLimitError, normalizeDesignSpecs } from "@/lib/design-layers";
 import { resetRateLimitsForTests } from "@/lib/rate-limit";
-import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
+import { hashEngravingArtwork, priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import type { DesignSpecs } from "@/lib/types";
 import { buildXtoolSvg } from "@/lib/xtool-svg";
 
@@ -100,11 +100,45 @@ describe("layer pricing", () => {
     expect(dollars(priced.rangedCents)).toBe(37);
   });
 
-  it("rejects a 5th text or a 4th motif", () => {
+  it("rejects a 5th text, a 4th motif, or a 4th upload", () => {
     expect(layerLimitError(5, 1)).toBe("A piece can have at most 4 text layers.");
     expect(layerLimitError(4, 4)).toBe("A piece can have at most 3 motifs.");
-    expect(layerLimitError(4, 3)).toBeNull();
+    expect(layerLimitError(1, 1, 4)).toBe("A piece can have at most 3 uploads.");
+    expect(layerLimitError(4, 3, 3)).toBeNull();
     expect(layerLimitError(0, 0)).toBeNull();
+  });
+
+  it("charges extra text per SKU and the upload once per hash", () => {
+    const logo = "a".repeat(64);
+    const design = {
+      texts: [
+        { text: "One", font: { id: "great-vibes" } },
+        { text: "Two", font: { id: "great-vibes" } },
+      ],
+      motifs: [] as Array<{ motifId: string }>,
+      uploads: [{ artworkHash: logo }],
+    };
+    const keyL = designFeeKey("QE-BB-L", design);
+    const keyR = designFeeKey("QE-BB-R", design);
+    expect(keyL).not.toBe(keyR);
+    expect(designFeeKey("QE-BB-L", design)).toBe(keyL);
+
+    const order = priceOrder([
+      { unitCents: 4900, sku: "QE-BB-L", quantity: 1, areaMm2: 1000, giftWrap: false, textCount: 2, motifCount: 0, uploadFingerprints: [logo], designKey: keyL },
+      { unitCents: 2900, sku: "QE-BB-R", quantity: 1, areaMm2: 2000, giftWrap: false, textCount: 2, motifCount: 0, uploadFingerprints: [logo], designKey: keyR },
+    ]);
+    expect(order.uploadCents).toBe(1200);
+    expect(order.lines[0].textFeeCents).toBe(400);
+    expect(order.lines[1].textFeeCents).toBe(400);
+    expect(order.lines[0].coverageCents).toBe(0);
+    expect(order.lines[1].coverageCents).toBe(0);
+    expect(order.rangedCents).toBe(4900 + 2900 + 400 + 400 + 1200);
+
+    const set = priceOrder([
+      { unitCents: 2900, sku: "QE-BB-SET", quantity: 1, areaMm2: 1000, giftWrap: false, textCount: 2, motifCount: 0, designKey: designFeeKey("QE-BB-SET", design) },
+    ]);
+    expect(set.lines[0].pieces).toBe(3);
+    expect(set.textFeeCents).toBe(400);
   });
 
   it("loads an old single-layer order into the same export", () => {
@@ -171,9 +205,12 @@ describe("layer limits on submit", () => {
 
   it("returns 400 for a 5th text or a 4th motif and prices a real multi-layer submit", async () => {
     const catalog = await readCatalog();
-    const published = (await catalog.json()) as { layers: { maxTextPerPiece: number; maxMotifsPerPiece: number } };
+    const published = (await catalog.json()) as {
+      layers: { maxTextPerPiece: number; maxMotifsPerPiece: number; maxUploadsPerPiece: number };
+    };
     expect(published.layers.maxTextPerPiece).toBe(4);
     expect(published.layers.maxMotifsPerPiece).toBe(3);
+    expect(published.layers.maxUploadsPerPiece).toBe(3);
 
     const blank = BLANKS.find((item) => item.sku === "QE-BB-L");
     if (!blank) throw new Error("missing board");
@@ -205,6 +242,59 @@ describe("layer limits on submit", () => {
     expect(tooManyMotifs.status).toBe(400);
     const motifError = (await tooManyMotifs.json()) as { error: string };
     expect(motifError.error).toBe("A piece can have at most 3 motifs.");
+
+    const uploads = [0, 1, 2, 3].map(() => ({ layout: placed.motif, engravingArtwork: TINY_PNG }));
+    const tooManyUploads = await publicSubmit(
+      new Request("http://localhost/api/design/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body({ itemSku: "QE-BB-L", uploads, motifId: null, layout: { text: placed.text, motif: null } })),
+      }),
+    );
+    expect(tooManyUploads.status).toBe(400);
+    const uploadError = (await tooManyUploads.json()) as { error: string };
+    expect(uploadError.error).toBe("A piece can have at most 3 uploads.");
+
+    const logo = hashEngravingArtwork(TINY_PNG);
+    if (!logo) throw new Error("missing logo hash");
+    const small = { cxMm: 30, cyMm: 30, widthMm: 12, heightMm: 8, rotationDeg: 0 };
+    const sharedLine = (sku: string) => ({
+      itemSku: sku,
+      text: "One",
+      fontId: "great-vibes",
+      motifId: null,
+      layout: { text: small, motif: null },
+      texts: [
+        { text: "One", fontId: "great-vibes", layout: small },
+        { text: "Two", fontId: "great-vibes", layout: { ...small, cyMm: 48 } },
+      ],
+      uploads: [{ layout: small, artworkHash: logo }],
+      quantity: 1,
+      previewPng: TINY_PNG,
+    });
+    const shared = await publicSubmit(
+      new Request("http://localhost/api/design/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body({ artwork: { [logo]: TINY_PNG }, items: [sharedLine("QE-BB-L"), sharedLine("QE-BB-R")] })),
+      }),
+    );
+    expect(shared.status).toBe(201);
+    const sharedOrder = (await shared.json()) as {
+      order: {
+        amountDueCents: number;
+        orderItems: Array<{ sku: string; coverageCents: number; specs: DesignSpecs }>;
+      };
+    };
+    const [large, round] = sharedOrder.order.orderItems;
+    expect(large.sku).toBe("QE-BB-L");
+    expect(round.sku).toBe("QE-BB-R");
+    expect(large.specs.pricing?.textFeeCents).toBe(400);
+    expect(round.specs.pricing?.textFeeCents).toBe(400);
+    expect(sharedOrder.order.orderItems[0].specs.pricing?.uploadCents).toBe(1200);
+    expect(sharedOrder.order.amountDueCents).toBe(
+      4900 + 2900 + 400 + 400 + 1200 + large.coverageCents + round.coverageCents,
+    );
 
     const priced = await publicSubmit(
       new Request("http://localhost/api/design/submit", {

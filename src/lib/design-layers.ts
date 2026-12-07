@@ -143,7 +143,14 @@ export function artworkBoxes(design: NormalizedDesign): LayerBox[] {
   ];
 }
 
-export function designFingerprint(design: NormalizedDesign): string {
+export type DesignContent = {
+  texts: Array<{ text: string; font: { id: string } }>;
+  motifs: Array<{ motifId: string }>;
+  uploads: Array<{ artworkHash?: string | null }>;
+};
+
+/** Design identity used inside the fee key. Upload bytes are not priced from this string. */
+export function designContentKey(design: DesignContent): string {
   const texts = design.texts
     .filter((layer) => layer.text.trim())
     .map((layer) => `${layer.font.id}\n${layer.text.trim().replace(/\s+/g, " ")}`)
@@ -156,13 +163,34 @@ export function designFingerprint(design: NormalizedDesign): string {
   return JSON.stringify({ texts, motifs, uploads });
 }
 
-export function layerLimitError(textCount: number, motifCount: number): string | null {
+export function designFingerprint(design: NormalizedDesign): string {
+  return designContentKey({
+    texts: design.texts.map((layer) => ({ text: layer.text, font: layer.font })),
+    motifs: design.motifs,
+    uploads: design.uploads,
+  });
+}
+
+/**
+ * Extra text and extra motif fees.
+ * The same design on the same SKU (including every piece in a set) pays once.
+ * The same design on a different blank pays again.
+ * The upload fee does not use this key. It is the SHA-256 alone, once per order.
+ */
+export function designFeeKey(sku: string | null | undefined, design: DesignContent): string {
+  return JSON.stringify({ sku: (sku ?? "").trim(), design: designContentKey(design) });
+}
+
+export function layerLimitError(textCount: number, motifCount: number, uploadCount = 0): string | null {
   const config = pricingConfig();
   if (textCount > config.maxTextPerPiece) {
     return `A piece can have at most ${config.maxTextPerPiece} text layers.`;
   }
   if (motifCount > config.maxMotifsPerPiece) {
     return `A piece can have at most ${config.maxMotifsPerPiece} motifs.`;
+  }
+  if (uploadCount > config.maxUploadsPerPiece) {
+    return `A piece can have at most ${config.maxUploadsPerPiece} uploads.`;
   }
   return null;
 }

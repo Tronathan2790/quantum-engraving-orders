@@ -14,6 +14,7 @@ export type PricingConfig = {
   extraMotifFeeAud: number;
   maxTextPerPiece: number;
   maxMotifsPerPiece: number;
+  maxUploadsPerPiece: number;
   uploadFeeAud: number;
   giftWrapFeeAud: number;
   coverage: readonly CoverageTierConfig[];
@@ -32,6 +33,7 @@ export function pricingConfig(env: NodeJS.ProcessEnv = process.env): PricingConf
     extraMotifFeeAud: numberFromEnv(env, "EXTRA_MOTIF_FEE", 5),
     maxTextPerPiece: numberFromEnv(env, "MAX_TEXT_PER_PIECE", 4),
     maxMotifsPerPiece: numberFromEnv(env, "MAX_MOTIFS_PER_PIECE", 3),
+    maxUploadsPerPiece: numberFromEnv(env, "MAX_UPLOADS_PER_PIECE", 3),
     uploadFeeAud: numberFromEnv(env, "UPLOAD_FEE", 12),
     giftWrapFeeAud: numberFromEnv(env, "GIFT_WRAP_FEE", 7),
     coverage: [
@@ -56,6 +58,7 @@ export function layerLimits(env: NodeJS.ProcessEnv = process.env): {
   maxMotifLayers: number;
   maxTextPerPiece: number;
   maxMotifsPerPiece: number;
+  maxUploadsPerPiece: number;
   extraTextFeeAud: number;
   extraMotifFeeAud: number;
   uploadFeeAud: number;
@@ -71,6 +74,7 @@ export function layerLimits(env: NodeJS.ProcessEnv = process.env): {
     maxMotifLayers: config.maxMotifsPerPiece,
     maxTextPerPiece: config.maxTextPerPiece,
     maxMotifsPerPiece: config.maxMotifsPerPiece,
+    maxUploadsPerPiece: config.maxUploadsPerPiece,
     extraTextFeeAud: config.extraTextFeeAud,
     extraMotifFeeAud: config.extraMotifFeeAud,
     uploadFeeAud: config.uploadFeeAud,

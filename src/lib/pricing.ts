@@ -1,7 +1,15 @@
+import { pricingConfig } from "@/lib/pricing-config";
+import { giftWrapFeeCents } from "@/lib/pricing-rules";
 import type { ByoDetails } from "@/lib/types";
 
 export const GIFT_WRAP_PRICE_AUD = 7;
 export const GIFT_WRAP_PRICE_CENTS = 700;
+
+function wrapAudLabel(withCode = true): string {
+  const aud = pricingConfig().giftWrapFeeAud;
+  const shown = Number.isInteger(aud) ? String(aud) : aud.toFixed(2);
+  return withCode ? `$${shown} AUD` : `$${shown}`;
+}
 
 export const BYO_FLAG = "Customer-supplied item (BYO) - Quote & drop-off in Mildura";
 
@@ -22,12 +30,12 @@ export function designTotals(
   giftWrap: boolean,
 ): DesignTotals {
   const itemTotalCents = unitCents == null ? null : unitCents * quantity;
-  const giftWrapPriceCents = giftWrap ? GIFT_WRAP_PRICE_CENTS : 0;
+  const giftWrapPriceCents = giftWrap ? giftWrapFeeCents() : 0;
   const grandTotalCents = itemTotalCents == null ? null : itemTotalCents + giftWrapPriceCents;
   return {
     itemTotalCents,
     giftWrapPriceCents,
-    giftWrapPriceAud: giftWrap ? GIFT_WRAP_PRICE_AUD : 0,
+    giftWrapPriceAud: giftWrap ? pricingConfig().giftWrapFeeAud : 0,
     grandTotalCents,
   };
 }
@@ -41,7 +49,7 @@ export function designTotalLabel(
 ): string {
   const totals = designTotals(unitCents, quantity, giftWrap);
   if (totals.grandTotalCents == null) {
-    return giftWrap ? "Quote + $7 AUD" : quoteLabel;
+    return giftWrap ? `Quote + ${wrapAudLabel()}` : quoteLabel;
   }
   if (!giftWrap) {
     if (quantity === 1) return `${audCents(totals.grandTotalCents)} AUD`;
@@ -58,7 +66,7 @@ export function priceGuideLine(
 ): string {
   const totals = designTotals(unitCents, quantity, giftWrap);
   if (totals.itemTotalCents == null) {
-    return giftWrap ? `${quoteLabel} + $7 AUD` : quoteLabel;
+    return giftWrap ? `${quoteLabel} + ${wrapAudLabel()}` : quoteLabel;
   }
   if (!giftWrap) {
     if (quantity === 1) return `${audCents(totals.itemTotalCents)} AUD`;
@@ -68,7 +76,8 @@ export function priceGuideLine(
     quantity === 1
       ? audCents(totals.itemTotalCents)
       : `${audCents(unitCents ?? 0)} x ${quantity} = ${audCents(totals.itemTotalCents)}`;
-  return `${item} + $7.00 wrap = ${audCents(totals.grandTotalCents ?? 0)} AUD`;
+  const wrap = (giftWrapFeeCents() / 100).toFixed(2);
+  return `${item} + $${wrap} wrap = ${audCents(totals.grandTotalCents ?? 0)} AUD`;
 }
 
 export function messengerHandoffBlock(input: {
@@ -81,6 +90,8 @@ export function messengerHandoffBlock(input: {
   text: string;
   fontLabel: string;
   motifLabel: string | null;
+  layerLines?: string[];
+  priceLabel?: string;
   textLayout: string | null;
   motifLayout: string | null;
   safeArea: string;
@@ -104,13 +115,19 @@ export function messengerHandoffBlock(input: {
     lines.push(`Item photo: ${input.byo.photoAttached ? "attached" : "not attached"}`);
   }
   lines.push(`Quantity: ${input.quantity}`);
-  if (input.giftWrap) lines.push("Gift wrap: Yes - +$7 AUD");
-  lines.push(`Price guide: ${priceGuideLine(input.unitCents, input.quantity, input.giftWrap, quoteLabel)}`);
-  if (input.text.trim()) lines.push(`Text: "${input.text.trim().replace(/\s+/g, " ")}"`);
-  lines.push(`Font: ${input.fontLabel}`);
-  if (input.textLayout) lines.push(`Text layout: ${input.textLayout}`);
-  if (input.motifLabel) {
-    lines.push(`Image: ${input.motifLabel}${input.motifLayout ? ` - ${input.motifLayout}` : ""}`);
+  if (input.giftWrap) lines.push(`Gift wrap: Yes - +${wrapAudLabel()}`);
+  lines.push(
+    `Price guide: ${input.priceLabel ?? priceGuideLine(input.unitCents, input.quantity, input.giftWrap, quoteLabel)}`,
+  );
+  if (input.layerLines?.length) {
+    lines.push(...input.layerLines);
+  } else {
+    if (input.text.trim()) lines.push(`Text: "${input.text.trim().replace(/\s+/g, " ")}"`);
+    lines.push(`Font: ${input.fontLabel}`);
+    if (input.textLayout) lines.push(`Text layout: ${input.textLayout}`);
+    if (input.motifLabel) {
+      lines.push(`Image: ${input.motifLabel}${input.motifLayout ? ` - ${input.motifLayout}` : ""}`);
+    }
   }
   lines.push(`Safe area: ${input.safeArea}`);
   lines.push(`Face size: ${input.faceSize}`);

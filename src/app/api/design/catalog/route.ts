@@ -1,6 +1,6 @@
 import { json } from "@/lib/http";
 import { publishFlagsFromEnv } from "@/lib/offers";
-import { layerLimits } from "@/lib/pricing-config";
+import { layerLimits, pricingConfig } from "@/lib/pricing-config";
 
 /** Read-only catalog flags. Opening /design does not write a design link. */
 export async function GET() {
@@ -8,5 +8,6 @@ export async function GET() {
     publish: publishFlagsFromEnv(),
     defaultKey: "QE-BB-L",
     layers: layerLimits(),
+    pricing: pricingConfig(),
   });
 }

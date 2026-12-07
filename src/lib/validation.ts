@@ -111,8 +111,12 @@ const motifLayerInput = z.object({
 const uploadLayerInput = z.object({
   layout: layerSchema,
   etchThreshold: z.number().int().min(0).max(255).nullable().optional(),
+  artworkHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   engravingArtwork: z.string().max(12_000_000).nullable().optional(),
 });
+
+/** Above the finance caps so the clear layer-limit error can still fire. */
+const LAYER_PARSE_CAP = 8;
 
 export const submitDesignSchema = z.object({
   customerName: z.string().trim().min(1).max(120).optional(),
@@ -129,14 +133,15 @@ export const submitDesignSchema = z.object({
     text: layerSchema.nullable(),
     motif: layerSchema.nullable(),
   }),
-  texts: z.array(textLayerInput).max(12).optional(),
-  motifs: z.array(motifLayerInput).max(12).optional(),
-  uploads: z.array(uploadLayerInput).max(12).optional(),
+  texts: z.array(textLayerInput).max(LAYER_PARSE_CAP).optional(),
+  motifs: z.array(motifLayerInput).max(LAYER_PARSE_CAP).optional(),
+  uploads: z.array(uploadLayerInput).max(LAYER_PARSE_CAP).optional(),
   customerNote: z.string().trim().max(500).nullable().optional(),
   quantity: z.number().int().min(1).max(24),
   previewPng: z.string().min(32).max(520_000),
   uploadFingerprint: z.string().trim().max(80).nullable().optional(),
   engravingArtwork: z.string().max(12_000_000).nullable().optional(),
+  artwork: z.record(z.string().regex(/^[a-f0-9]{64}$/), z.string().max(4_000_000)).optional(),
 });
 
 export const orderLineSchema = submitDesignSchema.pick({

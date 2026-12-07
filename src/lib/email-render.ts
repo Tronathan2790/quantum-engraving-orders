@@ -1,5 +1,7 @@
 import { blankBySku } from "@/lib/catalog";
 import { normalizeDesignSpecs } from "@/lib/design-layers";
+import { pricingConfig } from "@/lib/pricing-config";
+import { giftWrapFeeCents } from "@/lib/pricing-rules";
 import { orderConfirmationTemplate, paidInvoiceTemplate } from "@/emails/templates";
 import {
   CONTACT_EMAIL,
@@ -90,6 +92,20 @@ function oneLine(value: string): string {
   return value.replace(/[\r\n\u0000]+/g, " ").replace(/[ \t]+/g, " ").trim();
 }
 
+function configuredWrapCents(): number {
+  return giftWrapFeeCents();
+}
+
+function wrapAmount(cents: number): string {
+  return `+$${(cents / 100).toFixed(2)} AUD`;
+}
+
+function wrapShortAud(): string {
+  const aud = pricingConfig().giftWrapFeeAud;
+  const shown = Number.isInteger(aud) ? String(aud) : aud.toFixed(2);
+  return `$${shown} AUD`;
+}
+
 function money(cents: number | null, withCode = false): string {
   if (cents == null) return "Quote";
   const amount = `$${(cents / 100).toFixed(2)}`;
@@ -105,12 +121,12 @@ function chargeCents(order: Order): number | null {
 function payableLabel(order: Order, withCode = false): string {
   if (order.priceDisplay?.includes("+ Quote")) return order.priceDisplay;
   if (order.amountDueCents != null) return money(order.amountDueCents, withCode);
-  if (order.designSpecs) return order.giftWrap ? "Quote + $7 AUD" : "Quote";
+  if (order.designSpecs) return order.giftWrap ? `Quote + ${wrapShortAud()}` : "Quote";
   return money(Math.round(order.priceAud * 100), withCode);
 }
 
 function itemOnlyCents(order: Order): number | null {
-  const wrap = order.giftWrap ? 700 : 0;
+  const wrap = order.giftWrap ? configuredWrapCents() : 0;
   if (order.amountDueCents != null) return Math.max(0, order.amountDueCents - wrap);
   if (order.designSpecs) return null;
   return Math.round(order.priceAud * 100);
@@ -159,10 +175,22 @@ function lineTextLabel(text: string): string {
 }
 
 function lineEngravingCopy(line: StoredOrderLine): string {
-  const layers = line.specs ? normalizeDesignSpecs(line.specs).texts.map((layer) => layer.text) : [];
-  const texts = layers.filter((text) => text.trim());
-  if (texts.length <= 1) return lineTextLabel(texts[0] ?? line.text);
-  return texts.map((text, index) => `${index + 1}. ${lineTextLabel(text)}`).join("; ");
+  const design = line.specs ? normalizeDesignSpecs(line.specs) : null;
+  const texts = design?.texts.filter((layer) => layer.text.trim()) ?? [];
+  if (texts.length <= 1) return lineTextLabel(texts[0]?.text ?? line.text);
+  return texts
+    .map((layer, index) => `${index + 1}. ${lineTextLabel(layer.text)} (${layer.font.label})`)
+    .join("; ");
+}
+
+function lineAddonNotes(line: StoredOrderLine): string[] {
+  const notes: string[] = [];
+  if (line.coverageCents > 0) {
+    notes.push(`Size (${line.coverageLabel}): +$${(line.coverageCents / 100).toFixed(2)} AUD`);
+  }
+  const extra = (line.specs?.pricing?.textFeeCents ?? 0) + (line.specs?.pricing?.motifFeeCents ?? 0);
+  if (extra > 0) notes.push(`Extra layers: +$${(extra / 100).toFixed(2)} AUD`);
+  return notes;
 }
 
 function multiItem(order: Order): boolean {
@@ -224,7 +252,16 @@ function lineMoney(cents: number | null, quote: boolean, wrapCents: number): str
 
 function lineUnitLabel(line: StoredOrderLine): string {
   if (line.quote || line.baseCents == null) return "Quote";
-  return money(Math.round((line.baseCents + line.coverageCents) / Math.max(1, line.quantity)));
+  return money(Math.round(line.baseCents / Math.max(1, line.quantity)));
+}
+
+function lineImageDetail(line: StoredOrderLine): string | null {
+  const design = line.specs ? normalizeDesignSpecs(line.specs) : null;
+  if (!design) return line.motifLabel;
+  const names = [...design.motifs.map((layer) => layer.label), ...design.uploads.map((layer) => layer.label)];
+  if (names.length === 0) return lineMotifDetail(line);
+  if (names.length === 1 && design.uploads.length === 0) return lineMotifDetail(line);
+  return names.join(", ");
 }
 
 function lineFontDetail(line: StoredOrderLine): string | null {
@@ -245,14 +282,13 @@ function trayRowsHtml(order: Order): string {
     .map((line, index) => {
       const title = `${index + 1}. ${line.name}${line.sku ? ` (${line.sku})` : ""}`;
       const font = lineFontDetail(line);
-      const motif = lineMotifDetail(line);
       const extras = [
         `Qty ${line.quantity}`,
         `Text: ${lineEngravingCopy(line)}`,
         font ? `Font: ${font}` : null,
-        motif ? `Image: ${motif}` : null,
-        line.coverageCents > 0 ? `${line.coverageLabel} coverage +$${(line.coverageCents / 100).toFixed(2)} AUD` : null,
-        line.giftWrap ? "Gift wrap +$7 AUD" : null,
+        lineImageDetail(line) ? `Image: ${lineImageDetail(line)}` : null,
+        ...lineAddonNotes(line),
+        line.giftWrap ? `Gift wrap ${wrapAmount(line.wrapCents || configuredWrapCents())}` : null,
       ].filter((part): part is string => Boolean(part));
       return `<p style="margin:0 0 8px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#140e0a;"><strong>${escapeHtml(title)}</strong><br><span style="color:#5c4e42;">${escapeHtml(extras.join(" | "))} | ${escapeHtml(lineMoney(line.lineCents, line.quote, line.wrapCents))}</span></p>`;
     })
@@ -262,6 +298,29 @@ function trayRowsHtml(order: Order): string {
       ? `<p style="margin:0 0 8px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#140e0a;">Custom artwork upload +$${(upload / 100).toFixed(2)} AUD</p>`
       : "";
   return `<p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#8a7362;">Order items</p>${rows}${uploadNote}`;
+}
+
+function extraLayerRows(specs: DesignSpecs): Array<{ label: string; value: string }> {
+  const design = normalizeDesignSpecs(specs);
+  const rows: Array<{ label: string; value: string }> = [];
+  design.texts.slice(1).forEach((layer, index) => {
+    rows.push({
+      label: `Text ${index + 2}`,
+      value: `${lineTextLabel(layer.text)} (${layer.font.label})`,
+    });
+  });
+  design.motifs.slice(1).forEach((layer, index) => {
+    rows.push({ label: `Motif ${index + 2}`, value: layer.label });
+  });
+  design.uploads.forEach((layer, index) => {
+    const mirrored = specs.motif?.id === "custom" || specs.motif?.id === "upload";
+    if (mirrored && index === 0 && design.motifs.length === 0) return;
+    rows.push({
+      label: design.uploads.length > 1 ? `Artwork ${index + 1}` : "Artwork",
+      value: layer.label,
+    });
+  });
+  return rows;
 }
 
 function detailRows(order: Order): string {
@@ -276,9 +335,13 @@ function detailRows(order: Order): string {
       if (font) rows.push({ label: "Font", value: font });
       if (motif) rows.push({ label: "Motif", value: motif });
       if (safe) rows.push({ label: "Safe area", value: safe });
+      rows.push(...extraLayerRows(order.designSpecs));
     }
   }
-  if (order.giftWrap) rows.push({ label: "Gift-ready wrap", value: "+$7.00 AUD" });
+  if (order.giftWrap) {
+    const cents = order.giftWrapPriceAud ? Math.round(order.giftWrapPriceAud * 100) : configuredWrapCents();
+    rows.push({ label: "Gift-ready wrap", value: wrapAmount(cents) });
+  }
   return (
     trayRowsHtml(order) +
     rows
@@ -375,8 +438,9 @@ export function renderOrderConfirmation(order: Order): RenderedEmail {
             `${index + 1}. ${line.name}${line.sku ? ` (${line.sku})` : ""} x ${line.quantity} - ${total}`,
             `   Text: ${lineEngravingCopy(line)}`,
             `   Font: ${lineFontDetail(line) ?? line.fontLabel}`,
-            `   Image: ${lineMotifDetail(line) ?? "none"}`,
-            `   Gift wrap: ${line.giftWrap ? "Yes - +$7 AUD" : "No"}`,
+            `   Image: ${lineImageDetail(line) ?? "none"}`,
+            ...lineAddonNotes(line).map((note) => `   ${note}`),
+            `   Gift wrap: ${line.giftWrap ? `Yes - ${wrapAmount(line.wrapCents || configuredWrapCents())}` : "No"}`,
           ].join("\n");
         })
       : []),
@@ -386,9 +450,16 @@ export function renderOrderConfirmation(order: Order): RenderedEmail {
     order.designSpecs?.pricing?.uploadCents
       ? `Custom artwork: +$${(order.designSpecs.pricing.uploadCents / 100).toFixed(2)} AUD`
       : null,
-    order.giftWrap ? "Gift-ready wrap: +$7.00 AUD" : null,
+    order.giftWrap ? `Gift-ready wrap: ${wrapAmount(order.giftWrapPriceAud ? Math.round(order.giftWrapPriceAud * 100) : configuredWrapCents())}` : null,
     skuLine(order),
     multiItem(order) ? null : quoted ? `Engraving: ${quoted}` : null,
+    ...(multiItem(order) || !order.designSpecs
+      ? []
+      : [
+          fontLine(order.designSpecs) ? `Font: ${fontLine(order.designSpecs)}` : null,
+          motifLine(order.designSpecs) ? `Motif: ${motifLine(order.designSpecs)}` : null,
+          ...extraLayerRows(order.designSpecs).map((row) => `${row.label}: ${row.value}`),
+        ].filter((line): line is string => Boolean(line))),
     "",
     "Engraving begins as soon as your PayID payment is received.",
     "Usually same-day turnaround once paid. Local pickup in Mildura, VIC.",
@@ -427,27 +498,38 @@ function invoiceItemRow(name: string, summary: string, qty: string, unit: string
                     </tr>`;
 }
 
+function honestUnitCents(order: Order): number | null {
+  if (multiItem(order)) return unitCents(order);
+  const line = order.orderItems?.[0];
+  const base = line?.baseCents ?? order.designSpecs?.pricing?.baseCents ?? null;
+  const qty = Math.max(1, line?.quantity ?? order.quantity);
+  if (base != null) return Math.round(base / qty);
+  return unitCents(order);
+}
+
 function invoiceItemRows(order: Order): string {
   const lines = order.orderItems ?? [];
+  const upload = order.designSpecs?.pricing?.uploadCents ?? 0;
   if (lines.length < 2) {
-    const summary = summaryLine(order);
+    const layerNotes = order.designSpecs ? extraLayerRows(order.designSpecs).map((row) => `${row.label}: ${row.value}`) : [];
+    const summary = [summaryLine(order), ...layerNotes, ...singleAddonNotes(order)].filter(Boolean).join(" | ");
     return invoiceItemRow(
       itemName(order),
       summary,
       String(order.quantity),
-      money(unitCents(order)),
+      money(honestUnitCents(order)),
       money(itemOnlyCents(order)),
     );
   }
-  const upload = order.designSpecs?.pricing?.uploadCents ?? 0;
   const rows = lines.map((line) => {
     const font = lineFontDetail(line);
     const extras = [
       line.sku ? `SKU ${line.sku}` : null,
       `Text: ${lineEngravingCopy(line)}`,
       font ? `Font: ${font}` : null,
-      line.coverageCents > 0 ? `${line.coverageLabel} coverage +$${(line.coverageCents / 100).toFixed(2)} AUD` : null,
-      line.giftWrap ? "Gift wrap +$7 AUD" : null,
+      lineImageDetail(line) ? `Image: ${lineImageDetail(line)}` : null,
+      ...lineAddonNotes(line),
+      line.giftWrap ? `Gift wrap ${wrapAmount(line.wrapCents || configuredWrapCents())}` : null,
     ].filter((part): part is string => Boolean(part));
     return invoiceItemRow(
       line.name,
@@ -463,17 +545,32 @@ function invoiceItemRows(order: Order): string {
   return rows.join("\n                    ");
 }
 
+function singleAddonNotes(order: Order): string[] {
+  const line = order.orderItems?.[0];
+  const notes = line ? [...lineAddonNotes(line)] : [];
+  if (!line) {
+    const pricing = order.designSpecs?.pricing;
+    if (pricing?.coverageCents) notes.push(`Size (${pricing.coverageLabel}): +$${(pricing.coverageCents / 100).toFixed(2)} AUD`);
+    const extra = (pricing?.textFeeCents ?? 0) + (pricing?.motifFeeCents ?? 0);
+    if (extra > 0) notes.push(`Extra layers: +$${(extra / 100).toFixed(2)} AUD`);
+  }
+  const upload = order.designSpecs?.pricing?.uploadCents ?? 0;
+  if (upload > 0) notes.push(`Artwork: +$${(upload / 100).toFixed(2)} AUD`);
+  return notes;
+}
+
 function invoicePlainLine(line: StoredOrderLine, index: number): string {
   const font = lineFontDetail(line);
   const extras = [
     line.sku ? `SKU ${line.sku}` : null,
-    line.coverageCents > 0 ? `${line.coverageLabel} +$${(line.coverageCents / 100).toFixed(2)} AUD` : null,
-    line.giftWrap ? "Gift wrap +$7 AUD" : null,
+    lineImageDetail(line) ? `Image: ${lineImageDetail(line)}` : null,
+    line.giftWrap ? `Gift wrap ${wrapAmount(line.wrapCents || configuredWrapCents())}` : null,
   ].filter((part): part is string => Boolean(part));
   return [
     `${index + 1}. ${line.name}`,
     `   Qty: ${line.quantity}`,
     `   Unit price: ${lineUnitLabel(line)}`,
+    ...lineAddonNotes(line).map((note) => `   ${note}`),
     `   Line total: ${lineMoney(line.lineCents, line.quote, line.wrapCents)}`,
     `   Text: ${lineEngravingCopy(line)}`,
     font ? `   Font: ${font}` : null,
@@ -495,7 +592,7 @@ export function renderPaidInvoice(order: Order): RenderedEmail {
   const abn = businessAbn();
   const total = chargeCents(order);
   const itemTotal = itemOnlyCents(order);
-  const unit = unitCents(order);
+  const unit = honestUnitCents(order);
   const totalText = payableLabel(order);
   const summary = summaryLine(order);
   const legal = gst
@@ -517,6 +614,7 @@ export function renderPaidInvoice(order: Order): RenderedEmail {
     line_total: escapeHtml(money(itemTotal)),
     item_rows: invoiceItemRows(order),
     gift_wrap: order.orderItems && order.orderItems.length > 1 ? "" : order.giftWrap ? "1" : "",
+    gift_wrap_amount: escapeHtml(wrapAmount(order.giftWrapPriceAud ? Math.round(order.giftWrapPriceAud * 100) : configuredWrapCents())),
     subtotal: escapeHtml(totalText),
     total_paid: escapeHtml(totalText),
     balance_due: escapeHtml("$0.00"),
@@ -538,9 +636,13 @@ export function renderPaidInvoice(order: Order): RenderedEmail {
       ? `Custom artwork: +$${(order.designSpecs.pricing.uploadCents / 100).toFixed(2)} AUD`
       : null,
     multiItem(order) ? null : summary ? summary : null,
+    ...(multiItem(order) || !order.designSpecs
+      ? []
+      : extraLayerRows(order.designSpecs).map((row) => `${row.label}: ${row.value}`)),
     multiItem(order) ? null : `Qty: ${order.quantity}`,
     multiItem(order) ? null : `Unit price: ${money(unit)}`,
-    multiItem(order) ? null : order.giftWrap ? "Gift-ready wrap: +$7.00 AUD" : null,
+    ...(multiItem(order) ? [] : singleAddonNotes(order)),
+    multiItem(order) ? null : order.giftWrap ? `Gift-ready wrap: ${wrapAmount(order.giftWrapPriceAud ? Math.round(order.giftWrapPriceAud * 100) : configuredWrapCents())}` : null,
     `Subtotal: ${totalText}`,
     `Total Paid (AUD): ${totalText}`,
     "Balance Due (AUD): $0.00",

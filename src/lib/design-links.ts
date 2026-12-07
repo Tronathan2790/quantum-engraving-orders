@@ -22,7 +22,7 @@ import {
 } from "@/lib/offers";
 import { getOrder, insertOrder } from "@/lib/orders";
 import { designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
-import { artworkBoxes, designFingerprint, layerLimitError } from "@/lib/design-layers";
+import { artworkBoxes, designFeeKey, layerLimitError, normalizeDesignSpecs } from "@/lib/design-layers";
 import { pricingConfig } from "@/lib/pricing-config";
 import { hashEngravingArtwork, priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import type { StoredOrderLine } from "@/lib/types";
@@ -250,7 +250,7 @@ function resolveSubmittedLayers(
         label: "Uploaded artwork",
         layout: layer.layout,
         threshold: layer.etchThreshold ?? null,
-        artworkHash: hashEngravingArtwork(layer.engravingArtwork),
+        artworkHash: submittedArtworkHash(layer, input.artwork),
       });
     });
   } else if (input.motifId === "custom" || input.motifId === "upload") {
@@ -264,9 +264,26 @@ function resolveSubmittedLayers(
     });
   }
 
-  const limit = layerLimitError(texts.length, motifs.length);
+  const limit = layerLimitError(texts.length, motifs.length, uploads.length);
   if (limit) throw new DesignLinkInputError(limit);
   return { texts, motifs, uploads };
+}
+
+function submittedArtworkHash(
+  layer: { artworkHash?: string | null; engravingArtwork?: string | null },
+  artwork: Record<string, string> | undefined,
+): string | null {
+  if (layer.artworkHash) {
+    const data = artwork?.[layer.artworkHash];
+    if (data) {
+      const hash = hashEngravingArtwork(data);
+      if (hash !== layer.artworkHash) {
+        throw new DesignLinkInputError("Custom artwork did not match its fingerprint");
+      }
+      return hash;
+    }
+  }
+  return hashEngravingArtwork(layer.engravingArtwork);
 }
 
 function buildSpecs(input: SubmitDesignInput): {
@@ -351,14 +368,16 @@ function buildSpecs(input: SubmitDesignInput): {
     byo,
     bundle: choice.bundle,
   };
+  const wrapAud = pricingConfig().giftWrapFeeAud;
+  const wrapShown = Number.isInteger(wrapAud) ? String(wrapAud) : wrapAud.toFixed(2);
   const details = [
-    `Text: ${specs.text || "(none)"}`,
-    `Font: ${specs.font.label}`,
-    `Motif: ${specs.motif?.label ?? "(none)"}`,
+    ...layers.texts.map((layer, index) => `Text ${index + 1}: ${layer.text} (${layer.font.label})`),
+    ...layers.motifs.map((layer) => `Motif: ${layer.label}`),
+    ...layers.uploads.map((layer) => `Artwork: ${layer.label}`),
     describeBox("Text box", specs.layout.text),
     describeBox("Motif box", specs.layout.motif),
     `Safe area: ${specs.safeAreaStatus}`,
-    giftWrap ? "Gift wrap: Yes - +$7 AUD" : "Gift wrap: No",
+    giftWrap ? `Gift wrap: Yes - +$${wrapShown} AUD` : "Gift wrap: No",
     byo ? byo.flag : null,
     byo ? `Description: ${byo.description}` : null,
     byo ? `Material: ${byo.materialLabel}` : null,
@@ -376,6 +395,40 @@ function buildSpecs(input: SubmitDesignInput): {
     quoteLabel: choice.quoteLabel,
     byo,
     blank,
+  };
+}
+
+function webhookEngraving(
+  lines: Array<{ built: { itemName: string; specs: DesignSpecs } }>,
+): { engravingText: string | null; fontLabel: string; motifLabel: string | null; layerLines: string[] } {
+  const texts: string[] = [];
+  const fonts: string[] = [];
+  const motifs: string[] = [];
+  const layerLines: string[] = [];
+  for (const line of lines) {
+    const design = normalizeDesignSpecs(line.built.specs);
+    if (lines.length > 1) layerLines.push(line.built.itemName);
+    for (const layer of design.texts) {
+      const text = layer.text.trim().replace(/\s+/g, " ");
+      if (!text) continue;
+      texts.push(text);
+      fonts.push(layer.font.label);
+      layerLines.push(`Text: "${text}" (${layer.font.label})`);
+    }
+    for (const layer of design.motifs) {
+      motifs.push(layer.label);
+      layerLines.push(`Motif: ${layer.label}`);
+    }
+    for (const layer of design.uploads) {
+      motifs.push(layer.label);
+      layerLines.push(`Artwork: ${layer.label}`);
+    }
+  }
+  return {
+    engravingText: texts.join(" | ") || null,
+    fontLabel: [...new Set(fonts)].join(", ") || lines[0]?.built.specs.font.label || "",
+    motifLabel: motifs.length ? motifs.join(", ") : null,
+    layerLines,
   };
 }
 
@@ -399,9 +452,8 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       quantity: line.quantity,
       uploadFingerprints: hashes,
       previewPng: line.previewPng,
-      designKey: designFingerprint({
-        ...built.specs,
-        texts: built.specs.texts ?? [],
+      designKey: designFeeKey(built.orderSku, {
+        texts: (built.specs.texts ?? []).map((layer) => ({ text: layer.text, font: layer.font })),
         motifs: built.specs.motifs ?? [],
         uploads: built.specs.uploads ?? [],
       }),
@@ -526,7 +578,7 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
   const order = await getOrder(orderId);
   if (!order) throw new Error("Order insert failed");
 
-  const font = built.specs.font;
+  const engraving = webhookEngraving(builtLines);
   try {
     const delivery = await deliverDesignerWebhook({
       id: order.id,
@@ -541,15 +593,15 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       totalAud: webhookTotalAud(order.amountDueCents),
       amountDueCents: order.amountDueCents,
       payid: PAYID,
-      engravingText: built.specs.text || null,
-      fontLabel: font.label,
-      motifLabel: built.specs.motif?.label ?? null,
+      engravingText: engraving.engravingText,
+      fontLabel: engraving.fontLabel,
+      motifLabel: engraving.motifLabel,
       customerNote: built.specs.customerNote,
     }, {
       channel: order.channel,
       giftWrap: order.giftWrap,
       giftWrapPriceAud: order.giftWrapPriceAud,
-      priceGuide: priceGuideLine(built.unitCents, order.quantity, order.giftWrap, built.quoteLabel),
+      priceGuide: priced.display,
       byo: built.byo,
       messengerBlock: messengerHandoffBlock({
         customerName: order.customerName,
@@ -560,9 +612,11 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
         unitCents: built.unitCents,
         giftWrap: order.giftWrap,
         quoteLabel: built.quoteLabel,
+        priceLabel: priced.display,
         text: built.specs.text,
-        fontLabel: font.label,
-        motifLabel: built.specs.motif?.label ?? null,
+        fontLabel: engraving.fontLabel,
+        motifLabel: engraving.motifLabel,
+        layerLines: engraving.layerLines,
         textLayout: built.specs.layout.text ? describeBox("text", built.specs.layout.text) : null,
         motifLayout: built.specs.layout.motif ? describeBox("motif", built.specs.layout.motif) : null,
         safeArea: `${built.blank.safeWidthMm} x ${built.blank.safeHeightMm} mm`,

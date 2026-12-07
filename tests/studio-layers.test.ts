@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { blankBySku } from "@/lib/catalog";
+import { pricingConfig } from "@/lib/pricing-config";
 import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import {
   addCard,
@@ -120,6 +121,16 @@ describe("studio layers", () => {
       itemName: "Bamboo Board",
     });
     expect(again.rows.find((row) => row.label === "Extra text x1")?.value).toBe("+$4.00");
+    const catalogQuote = quoteLayers({
+      layers: two,
+      unitCents: 4900,
+      sku: "QE-BB-L",
+      quantity: 1,
+      giftWrap: false,
+      itemName: "Bamboo Board",
+      config: { ...pricingConfig(), extraTextFeeAud: 9 },
+    });
+    expect(catalogQuote.rows.find((row) => row.label === "Extra text x1")?.value).toBe("+$9.00");
     const serverAgain = priceOrder([
       {
         unitCents: 4900,

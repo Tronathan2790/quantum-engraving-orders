@@ -121,4 +121,57 @@ describe("blank image selection", () => {
     expect(shown2.image?.image).toBe("board-pixels");
     expect(displayedBlank(session, line2, { key: line1, image: "stale" })).toBe("board-pixels");
   });
+
+  it("retries a blank twice, then reports the failure for the current piece", async () => {
+    const session = createBlankImageSession<string>();
+    let calls = 0;
+    const token = session.begin("QE-BB-L");
+    const loaded = await session.load(
+      token,
+      "QE-BB-L",
+      "/blanks/board.png",
+      async () => {
+        calls += 1;
+        if (calls < 3) throw new Error("network");
+        return "board-pixels";
+      },
+      { delayMs: 0 },
+    );
+    expect(calls).toBe(3);
+    expect(loaded.applied).toBe(true);
+    expect(loaded.failed).toBe(false);
+
+    const failing = createBlankImageSession<string>();
+    let failures = 0;
+    const failToken = failing.begin("QE-BB-L");
+    const pending = failing.load(
+      failToken,
+      "QE-BB-L",
+      "/blanks/missing.png",
+      async () => {
+        failures += 1;
+        throw new Error("network");
+      },
+      { delayMs: 0 },
+    );
+    failing.begin("QE-WG-1");
+    const stale = await pending;
+    expect(failures).toBe(3);
+    expect(stale.applied).toBe(false);
+    expect(stale.failed).toBe(false);
+
+    const current = createBlankImageSession<string>();
+    const currentToken = current.begin("QE-BB-L");
+    const missed = await current.load(
+      currentToken,
+      "QE-BB-L",
+      "/blanks/missing.png",
+      async () => {
+        throw new Error("network");
+      },
+      { delayMs: 0 },
+    );
+    expect(missed.failed).toBe(true);
+    expect(missed.image).toBeNull();
+  });
 });

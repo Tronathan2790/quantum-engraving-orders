@@ -109,9 +109,12 @@ export function trimmedAreaMm2(
   return widthMm * heightMm;
 }
 
-export function uniqueUploadFeeCents(fingerprints: Array<string | null | undefined>): number {
+export function uniqueUploadFeeCents(
+  fingerprints: Array<string | null | undefined>,
+  config: PricingConfig = pricingConfig(),
+): number {
   const unique = new Set(fingerprints.map((value) => value?.trim()).filter((value): value is string => Boolean(value)));
-  return unique.size * uploadFeeCents();
+  return unique.size * uploadFeeCents(config);
 }
 
 export type LinePriceInput = {
@@ -132,10 +135,10 @@ export type LinePrice = {
   quote: boolean;
 };
 
-export function priceLine(input: LinePriceInput): LinePrice {
+export function priceLine(input: LinePriceInput, config: PricingConfig = pricingConfig()): LinePrice {
   const pieces = pieceCountForSku(input.sku) * Math.max(1, input.quantity);
-  const coverage = coverageForArea(input.areaMm2);
-  const wrapCents = input.giftWrap ? giftWrapFeeCents() : 0;
+  const coverage = coverageForArea(input.areaMm2, config);
+  const wrapCents = input.giftWrap ? giftWrapFeeCents(config) : 0;
   const quote = input.unitCents == null || coverage.quote;
   const baseCents = input.unitCents == null ? null : input.unitCents * input.quantity;
   const coverageCents = coverage.quote ? 0 : coverage.cents * pieces;
@@ -170,6 +173,7 @@ export function priceOrder(
       designKey?: string | null;
     }
   >,
+  config: PricingConfig = pricingConfig(),
 ): {
   lines: OrderPriceLine[];
   uploadCents: number;
@@ -180,14 +184,13 @@ export function priceOrder(
   hasQuote: boolean;
   display: string;
 } {
-  const config = pricingConfig();
   const textFee = audToCents(config.extraTextFeeAud);
   const motifFee = audToCents(config.extraMotifFeeAud);
   const seenDesigns = new Set<string>();
   let textFeeCents = 0;
   let motifFeeCents = 0;
   const priced = lines.map((line, index) => {
-    const base = priceLine(line);
+    const base = priceLine(line, config);
     const designKey = line.designKey?.trim() || `line:${index}`;
     const textCount = line.textCount ?? 0;
     const motifCount = line.motifCount ?? 0;
@@ -219,7 +222,10 @@ export function priceOrder(
       motifFeeCents: lineMotifFee,
     };
   });
-  const uploadCents = uniqueUploadFeeCents(priced.flatMap((line) => line.uploadFingerprints));
+  const uploadCents = uniqueUploadFeeCents(
+    priced.flatMap((line) => line.uploadFingerprints),
+    config,
+  );
   const wrapCents = priced.reduce((sum, line) => sum + line.wrapCents, 0);
   const hasQuote = priced.some((line) => line.quote);
   const quoteOnly = priced.every((line) => line.quote);

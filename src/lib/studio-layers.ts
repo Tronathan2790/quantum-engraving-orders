@@ -1,7 +1,8 @@
+import { fontById, motifById, type Blank } from "@/lib/catalog";
+import { designFeeKey } from "@/lib/design-layers";
 import { initialLayers, layerCorners, safeRect, type LayerBox } from "@/lib/design-geometry";
 import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
-import { layerLimits, type layerLimits as LimitsFn } from "@/lib/pricing-config";
-import type { Blank } from "@/lib/catalog";
+import { layerLimits, pricingConfig, type PricingConfig, type layerLimits as LimitsFn } from "@/lib/pricing-config";
 
 export type LayerLimits = ReturnType<typeof LimitsFn>;
 
@@ -28,6 +29,7 @@ export type StudioUpload = {
   contrast: number;
   invert: boolean;
   artwork: string | null;
+  artworkHash?: string | null;
   name: string | null;
 };
 
@@ -65,6 +67,9 @@ export function limitsFromCatalog(raw: Partial<LayerLimits> | null | undefined):
     maxMotifLayers: maxMotif,
     maxTextPerPiece: maxText,
     maxMotifsPerPiece: maxMotif,
+    maxUploadsPerPiece: raw.maxUploadsPerPiece ?? base.maxUploadsPerPiece,
+    uploadFeeAud: raw.uploadFeeAud ?? base.uploadFeeAud,
+    giftWrapFeeAud: raw.giftWrapFeeAud ?? base.giftWrapFeeAud,
   };
 }
 
@@ -170,7 +175,12 @@ export function addLayer(
   limits: LayerLimits,
   fontId = "great-vibes",
 ): { layers: StudioLayer[]; selectedId: string } | { error: string } {
-  if (kind !== "upload") {
+  if (kind === "upload") {
+    const slots = layers.filter((layer) => layer.type === "upload").length;
+    if (slots >= limits.maxUploadsPerPiece) {
+      return { error: `A piece can have at most ${limits.maxUploadsPerPiece} uploads.` };
+    }
+  } else {
     const card = addCard(kind, layers, limits);
     if (card.disabled && card.reason) return { error: card.reason };
   }
@@ -263,6 +273,37 @@ export function trayLineSummary(layers: StudioLayer[], limits: LayerLimits): str
 
 export type QuoteRow = { label: string; value: string };
 
+export function studioFeeKey(sku: string | null, layers: StudioLayer[]): string {
+  return designFeeKey(sku, {
+    texts: layers
+      .filter((layer): layer is StudioText => layer.type === "text" && Boolean(layer.text.trim()))
+      .map((layer) => ({ text: layer.text, font: { id: layer.fontId } })),
+    motifs: layers
+      .filter((layer): layer is StudioMotif => layer.type === "motif")
+      .map((layer) => ({ motifId: layer.motifId })),
+    uploads: layers
+      .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artwork || layer.artworkHash))
+      .map((layer) => ({ artworkHash: layer.artworkHash || layer.artwork })),
+  });
+}
+
+export function layerLines(layers: StudioLayer[]): string[] {
+  const lines: string[] = [];
+  let textIndex = 0;
+  for (const layer of layers) {
+    if (layer.type === "text" && layer.text.trim()) {
+      textIndex += 1;
+      const font = fontById(layer.fontId)?.label ?? layer.fontId;
+      lines.push(`Text ${textIndex}: "${layer.text.trim().replace(/\s+/g, " ")}" (${font})`);
+    } else if (layer.type === "motif") {
+      lines.push(`Motif: ${motifById(layer.motifId)?.label ?? layer.motifId}`);
+    } else if (layer.type === "upload" && (layer.artwork || layer.artworkHash)) {
+      lines.push(`Artwork: ${layer.name || "Uploaded artwork"}`);
+    }
+  }
+  return lines;
+}
+
 export function quoteLayers(input: {
   layers: StudioLayer[];
   unitCents: number | null;
@@ -271,8 +312,10 @@ export function quoteLayers(input: {
   giftWrap: boolean;
   itemName: string;
   limits?: LayerLimits;
+  config?: PricingConfig;
 }): { rows: QuoteRow[]; totalLabel: string; totalCents: number | null; extraCount: number } {
   const limits = input.limits ?? defaultLimits();
+  const config = input.config ?? pricingConfig();
   const counts = countLayers(input.layers);
   const boxes = input.layers.flatMap((layer) => {
     if (layer.type === "text" && !layer.text.trim()) return [];
@@ -280,21 +323,24 @@ export function quoteLayers(input: {
     return [layer.layout];
   });
   const fingerprints = input.layers
-    .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artwork))
-    .map((layer) => layer.artwork as string);
-  const priced = priceOrder([
-    {
-      unitCents: input.unitCents,
-      sku: input.sku,
-      quantity: input.quantity,
-      areaMm2: unionArtworkAreaMm2(boxes),
-      giftWrap: input.giftWrap,
-      textCount: counts.texts,
-      motifCount: counts.motifs,
-      uploadFingerprints: fingerprints,
-      designKey: "draft",
-    },
-  ]);
+    .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artworkHash || layer.artwork))
+    .map((layer) => layer.artworkHash || layer.artwork || "");
+  const priced = priceOrder(
+    [
+      {
+        unitCents: input.unitCents,
+        sku: input.sku,
+        quantity: input.quantity,
+        areaMm2: unionArtworkAreaMm2(boxes),
+        giftWrap: input.giftWrap,
+        textCount: counts.texts,
+        motifCount: counts.motifs,
+        uploadFingerprints: fingerprints,
+        designKey: studioFeeKey(input.sku, input.layers),
+      },
+    ],
+    config,
+  );
   const line = priced.lines[0];
   const quote = line.quote || input.unitCents == null;
   const extraTexts = Math.max(0, counts.texts - limits.includedTextLayers);

@@ -6,7 +6,17 @@ import { EngravingStage, type StageHandle, type StageLayer } from "@/components/
 import { DesignerShell } from "@/components/designer/designer-shell";
 import { drawMotif } from "@/components/designer/draw-motif";
 import { CANVAS_FONT_FAMILY } from "@/app/design/font-loader";
-import { FONT_GROUPS, MOTIF_CATEGORIES, monogramLetter } from "@/lib/catalog";
+import { FONT_GROUPS, MOTIF_CATEGORIES, monogramLetter, motifById } from "@/lib/catalog";
+import {
+  ARTWORK_SEND_TOO_LARGE,
+  ARTWORK_STILL_TOO_LARGE,
+  downscaleArtwork,
+  mergeArtworkPayloads,
+  orderBodyTooLarge,
+} from "@/lib/artwork-payload";
+import { collectOrderLines, type ReviewTrayLine } from "@/lib/order-review";
+import { pricingConfig, type PricingConfig } from "@/lib/pricing-config";
+import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import {
   placementStatus,
   type LayerBox,
@@ -40,7 +50,7 @@ import {
   type PreviewMemory,
 } from "@/lib/motif-preview";
 import { visualForKey } from "@/lib/item-visuals";
-import { designTotalLabel, designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
+import { messengerHandoffBlock } from "@/lib/pricing";
 import {
   addCard,
   addLayer,
@@ -55,8 +65,10 @@ import {
   limitsFromCatalog,
   moveLayer,
   placeLayer,
+  layerLines,
   quoteLayers,
   removeLayer,
+  studioFeeKey,
   selectionAfterRemove,
   trayLineSummary,
   undoRemove,
@@ -123,6 +135,7 @@ export function DesignStudio({
   const [layers, setLayers] = useState<StudioLayer[]>(seeded.layers);
   const [selectedId, setSelectedId] = useState<string | null>(seeded.selectedId);
   const [limits, setLimits] = useState(defaultLimits());
+  const [fees, setFees] = useState<PricingConfig>(() => pricingConfig());
   const [undo, setUndo] = useState<RemovedLayer | null>(null);
   const [addSheet, setAddSheet] = useState(false);
   const [itemViews, setItemViews] = useState<Record<string, MotifPreview>>({});
@@ -131,8 +144,12 @@ export function DesignStudio({
   const [quantity, setQuantity] = useState(Math.min(24, Math.max(1, initialQuantity)));
   const [giftWrap, setGiftWrap] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [reviewPng, setReviewPng] = useState<string | null>(null);
+  const [reviewLines, setReviewLines] = useState<ReviewTrayLine[] | null>(null);
+  const [reviewTotal, setReviewTotal] = useState("");
+  const [reviewArtwork, setReviewArtwork] = useState<string | null>(null);
   const [blankFrame, setBlankFrame] = useState<{ key: string; image: HTMLImageElement | null } | null>(null);
+  const [blankFailed, setBlankFailed] = useState(false);
+  const [blankRetry, setBlankRetry] = useState(0);
   const [tray, setTray] = useState<TrayLine[]>([]);
   const [activeTrayId, setActiveTrayId] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -192,6 +209,7 @@ export function DesignStudio({
     giftWrap,
     itemName: choice.name,
     limits,
+    config: fees,
   });
   const price = quote.totalLabel;
   const canSubmit = hasContent(layers);
@@ -236,7 +254,36 @@ export function DesignStudio({
     applyChoice(key);
   }
 
-  function showTrayLine(line: TrayLine) {
+  async function persistVisibleLine(previewPng: string | null) {
+    if (activeTrayId) {
+      const preview = previewPng ?? (typeof tray.find((line) => line.id === activeTrayId)?.line.previewPng === "string"
+        ? String(tray.find((line) => line.id === activeTrayId)?.line.previewPng)
+        : "");
+      setTray((current) =>
+        current.map((line) =>
+          line.id === activeTrayId
+            ? { ...line, name: choice.name, total: price, studioLayers: layers, line: payload(preview) }
+            : line,
+        ),
+      );
+      return;
+    }
+    if (!hasContent(layers) || !previewPng) return;
+    const id = `line_${traySerial.current + 1}`;
+    traySerial.current += 1;
+    if (choice.kind === "byo" && itemPhoto) trayPhotos.current.set(id, itemPhoto);
+    const motifView = previewFor(previewMemory, { itemKey: choice.key, lineId: null });
+    setTray((current) => [
+      ...current,
+      { id, name: choice.name, total: price, choiceKey: choice.key, motifView, studioLayers: layers, line: payload(previewPng) },
+    ]);
+  }
+
+  async function showTrayLine(line: TrayLine) {
+    if (line.id !== activeTrayId && (activeTrayId || hasContent(layers))) {
+      const preview = await stageRef.current?.exportPng();
+      await persistVisibleLine(preview ?? null);
+    }
     const saved = byoFields(line.line);
     let canvas = byoCanvas;
     if (line.choiceKey === BYO_KEY && saved) {
@@ -338,37 +385,43 @@ export function DesignStudio({
       if (rejected) setError(rejected);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const image = new Image();
-      image.onload = () => {
-        const src = typeof reader.result === "string" ? reader.result : null;
-        commitPreview("colour");
-        setLayers((current) => {
-          const selectedUpload = current.find((layer) => layer.id === selectedId && layer.type === "upload");
-          const targetId = selectedUpload?.id;
-          if (targetId) {
-            if (src) imageMap.current.set(targetId, image);
-            return updateLayer(current, targetId, {
-              artwork: src,
-              name: file.name,
-              layout: uploadLayout(image, blank, selectedUpload.layout),
-            });
-          }
-          const created = addLayer(current, "upload", blank, limits, fontId);
-          if ("error" in created) return current;
-          const id = created.selectedId;
-          if (src) imageMap.current.set(id, image);
-          setSelectedId(id);
-          return updateLayer(created.layers, id, { artwork: src, name: file.name, layout: uploadLayout(image, blank, created.layers.find((layer) => layer.id === id)?.layout ?? created.layers[0].layout) });
-        });
-        setImageVersion((value) => value + 1);
-      };
-      image.onerror = () => setError("That image could not be read.");
-      image.src = String(reader.result ?? "");
+    let prepared: { dataUrl: string; hash: string };
+    try {
+      prepared = await downscaleArtwork(file);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : ARTWORK_STILL_TOO_LARGE);
+      return;
+    }
+    const image = new Image();
+    image.onload = () => {
+      commitPreview("colour");
+      setLayers((current) => {
+        const selectedUpload = current.find((layer) => layer.id === selectedId && layer.type === "upload");
+        const targetId = selectedUpload?.id;
+        const patch = {
+          artwork: prepared.dataUrl,
+          artworkHash: prepared.hash,
+          name: file.name,
+        };
+        if (targetId && selectedUpload) {
+          imageMap.current.set(targetId, image);
+          return updateLayer(current, targetId, { ...patch, layout: uploadLayout(image, blank, selectedUpload.layout) });
+        }
+        const created = addLayer(current, "upload", blank, limits, fontId);
+        if ("error" in created) {
+          setError(created.error);
+          return current;
+        }
+        const id = created.selectedId;
+        imageMap.current.set(id, image);
+        setSelectedId(id);
+        const layout = created.layers.find((layer) => layer.id === id)?.layout ?? created.layers[0].layout;
+        return updateLayer(created.layers, id, { ...patch, layout: uploadLayout(image, blank, layout) });
+      });
+      setImageVersion((value) => value + 1);
     };
-    reader.onerror = () => setError("That image could not be read.");
-    reader.readAsDataURL(file);
+    image.onerror = () => setError("That image could not be read.");
+    image.src = prepared.dataUrl;
   }
 
   function payload(previewPng: string) {
@@ -407,31 +460,105 @@ export function DesignStudio({
         .map((layer) => ({ motifId: layer.motifId, layout: layer.layout })),
       uploads: layers
         .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artwork))
-        .map((layer) => ({ layout: layer.layout, etchThreshold: layer.threshold, engravingArtwork: layer.artwork })),
+        .map((layer) => ({
+          layout: layer.layout,
+          etchThreshold: layer.threshold,
+          ...(layer.artworkHash ? { artworkHash: layer.artworkHash } : { engravingArtwork: layer.artwork }),
+        })),
+      artwork: Object.fromEntries(
+        layers
+          .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artworkHash && layer.artwork))
+          .map((layer) => [layer.artworkHash, layer.artwork]),
+      ),
       customerNote: note.trim() || null,
       quantity,
       previewPng,
       uploadFingerprint: null,
-      engravingArtwork: firstUpload?.artwork ?? null,
     };
   }
 
   async function openReview() {
-    if (!canSubmit || saving) return;
+    const screenHas = hasContent(layers);
+    if ((!screenHas && tray.length === 0) || saving) return;
     if (!(name.trim() || customerName.trim())) {
       setError("Enter your name so we can label the order.");
       return;
     }
-    if (choice.kind === "byo" && !byoDescription.trim()) {
+    if (choice.kind === "byo" && !byoDescription.trim() && (screenHas || activeTrayId)) {
       setError("Describe the item you are bringing in.");
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      const previewPng = await stageRef.current?.exportPng();
-      if (!previewPng) throw new Error("Preview failed");
-      setReviewPng(previewPng);
+      const previewPng = screenHas || activeTrayId ? await stageRef.current?.exportPng() : null;
+      if ((screenHas || activeTrayId) && !previewPng) throw new Error("Preview failed");
+      const draft = previewPng
+        ? {
+            name: choice.name,
+            total: price,
+            summary: trayLineSummary(layers, limits),
+            previewPng,
+            payload: payload(previewPng),
+            hasContent: screenHas,
+          }
+        : null;
+      const collected = collectOrderLines({
+        tray: tray.map((line) => ({
+          id: line.id,
+          name: line.name,
+          total: line.total,
+          summary: trayLineSummary(line.studioLayers, limits),
+          previewPng: typeof line.line.previewPng === "string" ? line.line.previewPng : "",
+          payload: line.line,
+        })),
+        activeTrayId,
+        draft,
+      });
+      if (!collected.length) {
+        setError("Add some text or a motif first.");
+        return;
+      }
+      const priced = priceOrder(
+        collected.map((line) => {
+          const trayLine = tray.find((item) => item.id === line.id);
+          const sourceLayers = line.id === activeTrayId || line.id === "draft" ? layers : (trayLine?.studioLayers ?? []);
+          const sourceChoice = line.id === activeTrayId || line.id === "draft" ? choice : resolveChoice(trayLine?.choiceKey ?? choice.key, byoCanvas);
+          const boxes = sourceLayers.flatMap((layer) => {
+            if (layer.type === "text" && !layer.text.trim()) return [];
+            if (layer.type === "upload" && !layer.artwork) return [];
+            return [layer.layout];
+          });
+          const counts = countLayers(sourceLayers);
+          const hashes = sourceLayers
+            .filter((layer): layer is StudioUpload => layer.type === "upload" && Boolean(layer.artworkHash || layer.artwork))
+            .map((layer) => layer.artworkHash || layer.artwork || "");
+          return {
+            unitCents: sourceChoice.unitCents,
+            sku: sourceChoice.orderSku,
+            quantity: typeof line.payload.quantity === "number" ? line.payload.quantity : quantity,
+            areaMm2: unionArtworkAreaMm2(boxes),
+            giftWrap: line.payload.giftWrap === true,
+            textCount: counts.texts,
+            motifCount: counts.motifs,
+            uploadFingerprints: hashes,
+            designKey: studioFeeKey(sourceChoice.orderSku, sourceLayers),
+          };
+        }),
+        fees,
+      );
+      const shown = collected.map((line, index) => {
+        const priceLine = priced.lines[index];
+        const label = priceLine.quote
+          ? priceLine.wrapCents > 0
+            ? `Quote + $${(priceLine.wrapCents / 100).toFixed(2)} AUD`
+            : "Quote"
+          : `$${((priceLine.lineCents ?? 0) / 100).toFixed(2)} AUD`;
+        return { ...line, total: label };
+      });
+      setReviewLines(shown);
+      setReviewTotal(priced.display);
+      setReviewArtwork(priced.uploadCents > 0 ? `Custom artwork +$${(priced.uploadCents / 100).toFixed(2)} AUD, charged once` : null);
       setReviewing(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Preview failed");
@@ -441,18 +568,17 @@ export function DesignStudio({
   }
 
   async function proceed() {
-    if (!canSubmit || saving || !reviewPng) return;
+    if (!reviewLines?.length || saving) return;
     setSaving(true);
     setError(null);
     try {
-      const previewPng = reviewPng;
+      const requestBody = mergeArtworkPayloads(reviewLines.map((line) => line.payload));
+      const json = JSON.stringify(requestBody);
+      if (orderBodyTooLarge(json)) throw new Error(ARTWORK_SEND_TOO_LARGE);
       const response = await fetch(token ? `/api/design/${token}/submit` : "/api/design/submit", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...payload(previewPng),
-          ...(tray.length ? { items: tray.map((line) => line.line) } : {}),
-        }),
+        body: json,
       });
       const body = (await response.json().catch(() => null)) as
         | { order?: Order; error?: string; state?: string; fields?: { customerEmail?: string[] } }
@@ -465,8 +591,10 @@ export function DesignStudio({
         window.location.reload();
         return;
       }
+      if (response.status === 413) throw new Error(ARTWORK_SEND_TOO_LARGE);
       if (!response.ok || !body?.order) {
-        throw new Error(body?.fields?.customerEmail?.[0] ?? body?.error ?? "The order did not go through. Try again.");
+        const tooLarge = /too large|payload|body/i.test(body?.error ?? "");
+        throw new Error(body?.fields?.customerEmail?.[0] ?? (tooLarge ? ARTWORK_SEND_TOO_LARGE : body?.error) ?? "The order did not go through. Try again.");
       }
       onOrdered(body.order);
     } catch (cause) {
@@ -504,8 +632,10 @@ export function DesignStudio({
     let cancelled = false;
     void fetch("/api/design/catalog", { cache: "no-store" })
       .then((response) => response.json())
-      .then((body: { layers?: Partial<ReturnType<typeof defaultLimits>> }) => {
-        if (!cancelled && body.layers) setLimits(limitsFromCatalog(body.layers));
+      .then((body: { layers?: Partial<ReturnType<typeof defaultLimits>>; pricing?: PricingConfig }) => {
+        if (cancelled) return;
+        if (body.layers) setLimits(limitsFromCatalog(body.layers));
+        if (body.pricing) setFees(body.pricing);
       })
       .catch(() => undefined);
     return () => {
@@ -516,6 +646,7 @@ export function DesignStudio({
   useEffect(() => {
     const session = blankSession.current;
     const token = session.begin(selectionKey);
+    setBlankFailed(false);
     const commit = (image: HTMLImageElement | null) => {
       setBlankFrame((current) =>
         current?.key === selectionKey && current.image === image ? current : { key: selectionKey, image },
@@ -538,13 +669,18 @@ export function DesignStudio({
     }
     let active = true;
     void session.load(token, selectionKey, visual.previewImageUrl, loadHtmlImage).then((result) => {
-      if (!active || !result.applied || !result.image) return;
+      if (!active) return;
+      if (result.failed) {
+        setBlankFailed(true);
+        return;
+      }
+      if (!result.applied || !result.image) return;
       commit(result.image.image);
     });
     return () => {
       active = false;
     };
-  }, [selectionKey, catalogKey, stagePhoto]);
+  }, [selectionKey, catalogKey, stagePhoto, blankRetry]);
 
   return (
     <DesignerShell wide>
@@ -552,6 +688,15 @@ export function DesignStudio({
       <div className="sticky top-0 z-20 self-start bg-[#140e0a] lg:top-5">
       <section className="overflow-hidden rounded-2xl border border-[#eccd8c]/25 bg-[#211912] p-2">
         <div className="relative h-[200px] min-h-[190px] max-h-[210px] lg:h-auto lg:max-h-none lg:min-h-0">
+        {blankFailed ? (
+          <button
+            type="button"
+            className="absolute bottom-2 left-2 z-20 rounded-lg border border-[#eccd8c]/40 bg-[#140e0a]/90 px-3 py-2 text-xs text-[#f6efe4]"
+            onClick={() => setBlankRetry((value) => value + 1)}
+          >
+            Couldn&apos;t load the piece. Retry
+          </button>
+        ) : null}
         <EngravingStage
           key={selectionKey}
           ref={stageRef}
@@ -1032,7 +1177,7 @@ export function DesignStudio({
             />
           </span>
           <span>
-            <span className="block text-sm font-semibold">Add gift-ready wrap - +$7 AUD</span>
+            <span className="block text-sm font-semibold">Add gift-ready wrap - +{Number.isInteger(fees.giftWrapFeeAud) ? `$${fees.giftWrapFeeAud}` : `$${fees.giftWrapFeeAud.toFixed(2)}`} AUD</span>
             <span className="mt-0.5 block text-xs text-[#eccd8c]">Kraft box, tissue wrap and twine - ready to hand over</span>
           </span>
         </label>
@@ -1044,7 +1189,7 @@ export function DesignStudio({
             </p>
             <p className="flex justify-between">
               <span>Gift-ready wrap</span>
-              <span>$7.00</span>
+              <span>${fees.giftWrapFeeAud.toFixed(2)}</span>
             </p>
             <p className="flex justify-between font-semibold text-[#f2af48]">
               <span>Total</span>
@@ -1062,7 +1207,7 @@ export function DesignStudio({
             <li key={line.id} className="flex items-center justify-between gap-2 text-sm">
               <button
                 type="button"
-                onClick={() => showTrayLine(line)}
+                onClick={() => void showTrayLine(line)}
                 aria-pressed={line.id === activeTrayId}
                 className={`min-w-0 flex-1 text-left ${line.id === activeTrayId ? "text-[#f2af48]" : ""}`}
               >
@@ -1105,6 +1250,16 @@ export function DesignStudio({
             void (async () => {
               const preview = await stageRef.current?.exportPng();
               if (!preview) return;
+              if (activeTrayId) {
+                setTray((current) =>
+                  current.map((line) =>
+                    line.id === activeTrayId
+                      ? { ...line, name: choice.name, total: price, studioLayers: layers, line: payload(preview) }
+                      : line,
+                  ),
+                );
+                return;
+              }
               const id = `line_${traySerial.current + 1}`;
               traySerial.current += 1;
               if (choice.kind === "byo" && itemPhoto) trayPhotos.current.set(id, itemPhoto);
@@ -1113,6 +1268,7 @@ export function DesignStudio({
                 ...current,
                 { id, name: choice.name, total: price, choiceKey: choice.key, motifView, studioLayers: layers, line: payload(preview) },
               ]);
+              setActiveTrayId(id);
             })();
           }}
         >
@@ -1126,7 +1282,7 @@ export function DesignStudio({
         <p className="text-sm font-medium text-[#f2af48]">{price}</p>
         <button
           type="button"
-          disabled={!canSubmit || saving}
+          disabled={(tray.length === 0 && !canSubmit) || saving}
           onClick={() => void openReview()}
           className="mt-2 h-12 w-full rounded-xl bg-[#f2af48] text-base font-semibold text-[#211912] disabled:opacity-50"
         >
@@ -1162,25 +1318,27 @@ export function DesignStudio({
         </div>
       ) : null}
 
-      {reviewing && reviewPng ? (
+      {reviewing && reviewLines?.length ? (
         <ReviewPanel
-          png={reviewPng}
-          price={price}
-          giftWrap={giftWrap}
-          guide={priceGuideLine(choice.unitCents, quantity, giftWrap, choice.quoteLabel)}
+          lines={reviewLines}
+          price={reviewTotal}
+          artworkNote={reviewArtwork}
+          giftWrapLabel={giftWrap ? `Yes - +${Number.isInteger(fees.giftWrapFeeAud) ? `$${fees.giftWrapFeeAud}` : `$${fees.giftWrapFeeAud.toFixed(2)}`} AUD` : "No"}
           block={messengerHandoffBlock({
             customerName: name.trim() || customerName || "there",
-            itemLine:
-              choice.kind === "byo"
-                ? `Your Own Item - ${choice.note ?? "Customer-supplied item (BYO) - Quote & drop-off in Mildura"}`
-                : `${choice.name}${choice.orderSku ? ` (${choice.orderSku})` : ""}`,
-            quantity,
+            itemLine: reviewLines.length > 1 ? `${reviewLines.length} engraved items` : reviewLines[0].name,
+            quantity: reviewLines.reduce((sum, line) => sum + (typeof line.payload.quantity === "number" ? line.payload.quantity : 1), 0),
             unitCents: choice.unitCents,
             giftWrap,
             quoteLabel: choice.quoteLabel,
-            text: layers.filter((layer): layer is StudioText => layer.type === "text" && Boolean(layer.text.trim())).map((layer) => layer.text).join("\n"),
-            fontLabel: layers.find((layer) => layer.type === "text")?.type === "text" ? fontId : fontId,
-            motifLabel: layers.filter((layer) => layer.type === "motif").map((layer) => layer.motifId).concat(layers.filter((layer) => layer.type === "upload").map(() => "upload")).join(", ") || null,
+            priceLabel: reviewTotal,
+            text: "",
+            fontLabel: "",
+            motifLabel: null,
+            layerLines: reviewLines.flatMap((line) => {
+              const source = line.id === activeTrayId || line.id === "draft" ? layers : (tray.find((item) => item.id === line.id)?.studioLayers ?? []);
+              return [line.name, ...layerLines(source)];
+            }),
             textLayout: null,
             motifLayout: null,
             safeArea: `${blank.safeWidthMm} x ${blank.safeHeightMm} mm`,
@@ -1210,19 +1368,19 @@ export function DesignStudio({
 }
 
 function ReviewPanel({
-  png,
+  lines,
   price,
-  giftWrap,
-  guide,
+  artworkNote,
+  giftWrapLabel,
   block,
   saving,
   onBack,
   onSend,
 }: {
-  png: string;
+  lines: ReviewTrayLine[];
   price: string;
-  giftWrap: boolean;
-  guide: string;
+  artworkNote: string | null;
+  giftWrapLabel: string;
   block: string;
   saving: boolean;
   onBack: () => void;
@@ -1234,17 +1392,23 @@ function ReviewPanel({
       <div className="mx-auto w-full max-w-lg rounded-3xl border border-[#eccd8c]/25 bg-[#241b14] p-4">
         <p className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Order summary</p>
         <h2 className="mt-1 font-display text-3xl">Ready for Messenger</h2>
-        <p className="mt-2 text-sm leading-6 text-[#eccd8c]">Check the preview and layout, then send the order.</p>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={png} alt="Engraving preview" className="mt-4 w-full rounded-xl bg-[#140e0a]" />
+        <p className="mt-2 text-sm leading-6 text-[#eccd8c]">These are the pieces that will be submitted.</p>
+        <ul className="mt-4 space-y-4">
+          {lines.map((line) => (
+            <li key={line.id} className="rounded-xl border border-[#eccd8c]/20 p-3">
+              <p className="font-semibold">{line.name}</p>
+              <p className="text-xs text-[#eccd8c]">{line.summary}</p>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {line.previewPng ? <img src={line.previewPng} alt={`Proof of ${line.name}`} className="mt-2 w-full rounded-xl bg-[#140e0a]" /> : null}
+              <p className="mt-2 font-semibold text-[#f2af48]">{line.total}</p>
+            </li>
+          ))}
+        </ul>
         <p className="mt-4 text-sm">
           <span className="text-[#eccd8c]">Gift wrap: </span>
-          {giftWrap ? "Yes - +$7 AUD" : "No"}
+          {giftWrapLabel}
         </p>
-        <p className="mt-1 text-sm">
-          <span className="text-[#eccd8c]">Price guide: </span>
-          {guide}
-        </p>
+        {artworkNote ? <p className="mt-1 text-sm text-[#eccd8c]">{artworkNote}</p> : null}
         <p className="mt-1 font-semibold text-[#f2af48]">{price}</p>
         <label className="mt-4 block text-[11px] font-medium tracking-[0.16em] text-[#eccd8c] uppercase" htmlFor="messenger-block">
           Messenger message
@@ -1313,7 +1477,7 @@ function uploadLayout(image: HTMLImageElement, blank: { faceWidthMm: number; fac
 
 function layerCardText(layer: StudioLayer): string {
   if (layer.type === "text") return layer.text.trim() || "No text yet";
-  if (layer.type === "motif") return layer.motifId;
+  if (layer.type === "motif") return motifById(layer.motifId)?.label ?? layer.motifId;
   return layer.name || "Uploaded artwork";
 }
 

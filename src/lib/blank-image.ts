@@ -7,6 +7,7 @@ export type CachedBlank<T> = {
 export type BlankLoadResult<T> = {
   applied: boolean;
   image: CachedBlank<T> | null;
+  failed: boolean;
 };
 
 export type BlankImageSession<T> = {
@@ -20,8 +21,16 @@ export type BlankImageSession<T> = {
     key: string,
     src: string,
     fetchImage: (src: string) => Promise<T>,
+    options?: { attempts?: number; delayMs?: number },
   ): Promise<BlankLoadResult<T>>;
 };
+
+function wait(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 
 /** Scope (draft or tray line) plus the piece, so one line cannot reuse another's slot. */
 export function blankSelectionKey(scope: string, pieceKey: string): string {
@@ -74,21 +83,30 @@ export function createBlankImageSession<T>(): BlankImageSession<T> {
     remember(key, src, image) {
       cache.set(key, { key, src, image });
     },
-    async load(token, key, src, fetchImage) {
+    async load(token, key, src, fetchImage, options) {
+      const attempts = Math.max(1, options?.attempts ?? 3);
+      const delayMs = options?.delayMs ?? 200;
       const cached = cache.get(key);
       if (cached && cached.src === src) {
         const applied = isCurrent(token, key);
-        return { applied, image: applied ? cached : null };
+        return { applied, image: applied ? cached : null, failed: false };
       }
       let job = pendingBySrc.get(src);
       if (!job) {
-        job = fetchImage(src).then(
-          (image) => image,
-          (error: unknown) => {
-            pendingBySrc.delete(src);
-            throw error;
-          },
-        );
+        job = (async () => {
+          let last: unknown;
+          for (let attempt = 0; attempt < attempts; attempt += 1) {
+            try {
+              return await fetchImage(src);
+            } catch (error) {
+              last = error;
+              if (attempt + 1 < attempts) await wait(delayMs * (attempt + 1));
+            }
+          }
+          throw last instanceof Error ? last : new Error("blank image failed");
+        })().finally(() => {
+          pendingBySrc.delete(src);
+        });
         pendingBySrc.set(src, job);
       }
       try {
@@ -96,9 +114,9 @@ export function createBlankImageSession<T>(): BlankImageSession<T> {
         const stored = { key, src, image };
         cache.set(key, stored);
         const applied = isCurrent(token, key);
-        return { applied, image: applied ? stored : null };
+        return { applied, image: applied ? stored : null, failed: false };
       } catch {
-        return { applied: false, image: null };
+        return { applied: false, image: null, failed: isCurrent(token, key) };
       }
     },
   };
