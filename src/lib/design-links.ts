@@ -22,9 +22,11 @@ import {
 } from "@/lib/offers";
 import { getOrder, insertOrder } from "@/lib/orders";
 import { designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
+import { artworkBoxes, designFingerprint, layerLimitError } from "@/lib/design-layers";
+import { pricingConfig } from "@/lib/pricing-config";
 import { hashEngravingArtwork, priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import type { StoredOrderLine } from "@/lib/types";
-import type { ByoDetails, DesignSpecs, Order, OrderChannel } from "@/lib/types";
+import type { ByoDetails, DesignSpecs, MotifLayerSpec, Order, OrderChannel, TextLayerSpec, UploadLayerSpec } from "@/lib/types";
 import type { CreateDesignLinkInput, PublicDesignSessionInput, SubmitDesignInput } from "@/lib/validation";
 import { deliverDesignerWebhook } from "@/lib/webhook";
 
@@ -199,6 +201,74 @@ export async function getDesignLinkView(token: string): Promise<DesignLinkView> 
   };
 }
 
+function resolveSubmittedLayers(
+  input: SubmitDesignInput,
+  fallbackFont: TextLayerSpec["font"],
+): { texts: TextLayerSpec[]; motifs: MotifLayerSpec[]; uploads: UploadLayerSpec[] } {
+  const texts: TextLayerSpec[] = [];
+  if (input.texts) {
+    input.texts.forEach((layer, index) => {
+      if (!layer.text.trim()) return;
+      const font = fontById(layer.fontId);
+      if (!font) throw new DesignLinkInputError("Unknown font");
+      texts.push({
+        id: `text-${index + 1}`,
+        text: layer.text,
+        font: { id: font.id, label: font.label, family: font.family },
+        layout: layer.layout,
+      });
+    });
+  } else if (input.text.trim()) {
+    if (!input.layout.text) throw new DesignLinkInputError("Text placement is missing");
+    texts.push({ id: "text-1", text: input.text, font: fallbackFont, layout: input.layout.text });
+  }
+
+  const motifs: MotifLayerSpec[] = [];
+  if (input.motifs) {
+    input.motifs.forEach((layer, index) => {
+      if (layer.motifId === "custom" || layer.motifId === "upload") {
+        throw new DesignLinkInputError("Uploads are not motifs. Send custom artwork as an upload layer.");
+      }
+      const motif = motifById(layer.motifId);
+      if (!motif) throw new DesignLinkInputError("Unknown motif");
+      motifs.push({ id: `motif-${index + 1}`, motifId: motif.id, label: motif.label, layout: layer.layout });
+    });
+  } else if (input.motifId && input.motifId !== "custom" && input.motifId !== "upload") {
+    const motif = motifById(input.motifId);
+    if (!motif) throw new DesignLinkInputError("Unknown motif");
+    if (!input.layout.motif) throw new DesignLinkInputError("Motif placement is missing");
+    motifs.push({ id: "motif-1", motifId: motif.id, label: motif.label, layout: input.layout.motif });
+  } else if (input.motifId && !motifById(input.motifId)) {
+    throw new DesignLinkInputError("Unknown motif");
+  }
+
+  const uploads: UploadLayerSpec[] = [];
+  if (input.uploads) {
+    input.uploads.forEach((layer, index) => {
+      uploads.push({
+        id: `upload-${index + 1}`,
+        label: "Uploaded artwork",
+        layout: layer.layout,
+        threshold: layer.etchThreshold ?? null,
+        artworkHash: hashEngravingArtwork(layer.engravingArtwork),
+      });
+    });
+  } else if (input.motifId === "custom" || input.motifId === "upload") {
+    if (!input.layout.motif) throw new DesignLinkInputError("Motif placement is missing");
+    uploads.push({
+      id: "upload-1",
+      label: "Uploaded artwork",
+      layout: input.layout.motif,
+      threshold: input.etchThreshold ?? null,
+      artworkHash: hashEngravingArtwork(input.engravingArtwork),
+    });
+  }
+
+  const limit = layerLimitError(texts.length, motifs.length);
+  if (limit) throw new DesignLinkInputError(limit);
+  return { texts, motifs, uploads };
+}
+
 function buildSpecs(input: SubmitDesignInput): {
   specs: DesignSpecs;
   details: string;
@@ -240,13 +310,16 @@ function buildSpecs(input: SubmitDesignInput): {
   const font = fontById(input.fontId);
   if (!font) throw new DesignLinkInputError("Unknown font");
 
-  const text = input.text.trim();
-  const motifId = input.motifId ?? null;
-  const motif = motifId ? motifById(motifId) : null;
-  if (motifId && !motif) throw new DesignLinkInputError("Unknown motif");
-  if (!text && !motif) throw new DesignLinkInputError("Add engraving text or a motif");
-  if (text && !input.layout.text) throw new DesignLinkInputError("Text placement is missing");
-  if (motif && !input.layout.motif) throw new DesignLinkInputError("Motif placement is missing");
+  const layers = resolveSubmittedLayers(input, { id: font.id, label: font.label, family: font.family });
+  const text = layers.texts[0]?.text ?? "";
+  const motif = layers.motifs[0]
+    ? { id: layers.motifs[0].motifId, label: layers.motifs[0].label, threshold: null as number | null }
+    : layers.uploads[0]
+      ? { id: "custom", label: layers.uploads[0].label, threshold: layers.uploads[0].threshold }
+      : null;
+  if (!layers.texts.length && !layers.motifs.length && !layers.uploads.length) {
+    throw new DesignLinkInputError("Add engraving text or a motif");
+  }
 
   const bytes = pngDataUrlBytes(input.previewPng);
   if (bytes == null) throw new DesignLinkInputError("Preview must be a PNG image");
@@ -254,25 +327,27 @@ function buildSpecs(input: SubmitDesignInput): {
 
   const note = input.customerNote?.trim() ? input.customerNote.trim() : null;
   const blank = choice.blank;
+  const boxes = [
+    ...layers.texts.map((layer) => layer.layout),
+    ...layers.motifs.map((layer) => layer.layout),
+    ...layers.uploads.map((layer) => layer.layout),
+  ];
   const specs: DesignSpecs = {
     itemSku: byo ? "BYO" : (choice.orderSku ?? blank.sku),
     text,
-    font: { id: font.id, label: font.label, family: font.family },
-    motif: motif
-      ? {
-          id: motif.id,
-          label: motif.label,
-          threshold: motif.id === "custom" ? (input.etchThreshold ?? null) : null,
-        }
-      : null,
+    font: layers.texts[0]?.font ?? { id: font.id, label: font.label, family: font.family },
+    motif,
+    texts: layers.texts,
+    motifs: layers.motifs,
+    uploads: layers.uploads,
     layout: {
-      text: text ? input.layout.text : null,
-      motif: motif ? input.layout.motif : null,
+      text: layers.texts[0]?.layout ?? null,
+      motif: layers.motifs[0]?.layout ?? layers.uploads[0]?.layout ?? null,
     },
-    safeAreaStatus: placementStatus(blank, text ? input.layout.text : null, motif ? input.layout.motif : null),
+    safeAreaStatus: placementStatus(blank, boxes[0] ?? null, boxes[1] ?? null, boxes.slice(2)),
     customerNote: note,
     giftWrap,
-    giftWrapPriceAud: giftWrap ? 7 : 0,
+    giftWrapPriceAud: giftWrap ? pricingConfig().giftWrapFeeAud : 0,
     byo,
     bundle: choice.bundle,
   };
@@ -311,16 +386,25 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
     : [input];
   const builtLines = sources.map((line) => {
     const built = buildSpecs(line);
-    const hasUpload = line.motifId === "custom" || line.motifId === "upload";
-    const artworkHash = hashEngravingArtwork(line.engravingArtwork);
-    if (hasUpload && !artworkHash) {
+    const uploads = built.specs.uploads ?? [];
+    const legacyUpload = !line.uploads && (line.motifId === "custom" || line.motifId === "upload");
+    const hashes = uploads
+      .map((upload) => upload.artworkHash)
+      .filter((hash): hash is string => Boolean(hash));
+    if ((legacyUpload || uploads.length > 0) && hashes.length !== uploads.length) {
       throw new DesignLinkInputError("Custom artwork must be a PNG, JPEG, WebP, or GIF image");
     }
     return {
       built,
       quantity: line.quantity,
-      uploadFingerprint: artworkHash,
+      uploadFingerprints: hashes,
       previewPng: line.previewPng,
+      designKey: designFingerprint({
+        ...built.specs,
+        texts: built.specs.texts ?? [],
+        motifs: built.specs.motifs ?? [],
+        uploads: built.specs.uploads ?? [],
+      }),
     };
   });
   const priced = priceOrder(
@@ -328,9 +412,17 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       unitCents: line.built.unitCents,
       sku: line.built.orderSku,
       quantity: line.quantity,
-      areaMm2: unionArtworkAreaMm2([line.built.specs.layout.text, line.built.specs.layout.motif]),
+      areaMm2: unionArtworkAreaMm2(artworkBoxes({
+        ...line.built.specs,
+        texts: line.built.specs.texts ?? [],
+        motifs: line.built.specs.motifs ?? [],
+        uploads: line.built.specs.uploads ?? [],
+      })),
       giftWrap: line.built.specs.giftWrap === true,
-      uploadFingerprint: line.uploadFingerprint,
+      uploadFingerprints: line.uploadFingerprints,
+      textCount: line.built.specs.texts?.length ?? 0,
+      motifCount: line.built.specs.motifs?.length ?? 0,
+      designKey: line.designKey,
     })),
   );
   const quoteOnly = priced.lines.every((line) => line.quote);
@@ -339,7 +431,12 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
   const built = builtLines[0].built;
   const storedLines: StoredOrderLine[] = builtLines.map((line, index) => {
     const price = priced.lines[index];
-    const areaMm2 = unionArtworkAreaMm2([line.built.specs.layout.text, line.built.specs.layout.motif]);
+    const areaMm2 = unionArtworkAreaMm2(artworkBoxes({
+      ...line.built.specs,
+      texts: line.built.specs.texts ?? [],
+      motifs: line.built.specs.motifs ?? [],
+      uploads: line.built.specs.uploads ?? [],
+    }));
     return {
       lineId: `line_${index + 1}`,
       sku: line.built.orderSku,
@@ -347,7 +444,7 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
       quantity: line.quantity,
       text: line.built.specs.text,
       fontLabel: line.built.specs.font.label,
-      motifLabel: line.built.specs.motif?.label ?? (line.uploadFingerprint ? "Uploaded artwork" : null),
+      motifLabel: line.built.specs.motif?.label ?? (line.uploadFingerprints.length ? "Uploaded artwork" : null),
       giftWrap: line.built.specs.giftWrap === true,
       baseCents: price.baseCents,
       coverageCents: price.coverageCents,
@@ -364,6 +461,8 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
           coverageLabel: price.coverage.label,
           coverageCents: price.coverageCents,
           uploadCents: index === 0 ? priced.uploadCents : 0,
+          textFeeCents: price.textFeeCents,
+          motifFeeCents: price.motifFeeCents,
           wrapCents: price.wrapCents,
           baseCents: price.baseCents,
         },

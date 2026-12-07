@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
+import { normalizeDesignSpecs } from "@/lib/design-layers";
 import { getDb, type Sql } from "@/lib/db";
 import { reviewNudgeDelayHours } from "@/lib/reviews";
 import type {
@@ -56,7 +57,12 @@ function parseOrderItems(value: unknown): StoredOrderLine[] | null {
       return null;
     }
   }
-  return Array.isArray(parsed) ? (parsed as StoredOrderLine[]) : null;
+  if (!Array.isArray(parsed)) return null;
+  return parsed.map((line) => {
+    const item = line as StoredOrderLine;
+    if (!item?.specs) return item;
+    return { ...item, specs: normalizeDesignSpecs(item.specs) };
+  });
 }
 
 function parseDesignSpecs(value: unknown): DesignSpecs | null {
@@ -72,7 +78,7 @@ function parseDesignSpecs(value: unknown): DesignSpecs | null {
   if (!parsed || typeof parsed !== "object") return null;
   const specs = parsed as Partial<DesignSpecs>;
   if (typeof specs.itemSku !== "string" || !specs.font || !specs.layout) return null;
-  return specs as DesignSpecs;
+  return normalizeDesignSpecs(specs as DesignSpecs);
 }
 
 function mapOrder(row: OrderRow): Order {

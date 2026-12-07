@@ -403,6 +403,8 @@ type DrawInput = {
   textLayer: LayerBox;
   motifLayer: LayerBox;
   selected: LayerName;
+  extraTextLayers?: Array<{ id: string; text: string; fontFamily: string; box: LayerBox }>;
+  extraMotifLayers?: MotifDrawLayer[];
 };
 
 type MotifDrawLayer = {
@@ -416,22 +418,34 @@ type MotifDrawLayer = {
 
 /** One entry per motif. Extra layers append here when a piece can hold more than one. */
 function motifDrawLayers(input: DrawInput): MotifDrawLayer[] {
-  if (!input.motifId) return [];
-  return [
-    {
+  const layers: MotifDrawLayer[] = [];
+  if (input.motifId) {
+    layers.push({
       id: "motif",
       kind: input.motifId === "custom" ? "upload" : "builtin",
       motifId: input.motifId,
       box: input.motifLayer,
       image: input.customImage,
       mask: input.customMask,
-    },
-  ];
+    });
+  }
+  layers.push(...(input.extraMotifLayers ?? []));
+  return layers;
 }
 
-function textDrawLayers(input: DrawInput, mode: "edit" | "export"): Array<{ id: string; box: LayerBox }> {
-  if (!input.text.trim() && mode !== "edit") return [];
-  return [{ id: "text", box: input.textLayer }];
+function textDrawLayers(
+  input: DrawInput,
+  mode: "edit" | "export",
+): Array<{ id: string; text: string; fontFamily: string; box: LayerBox }> {
+  const layers: Array<{ id: string; text: string; fontFamily: string; box: LayerBox }> = [];
+  if (input.text.trim() || mode === "edit") {
+    layers.push({ id: "text", text: input.text, fontFamily: input.fontFamily, box: input.textLayer });
+  }
+  for (const layer of input.extraTextLayers ?? []) {
+    if (!layer.text.trim() && mode !== "edit") continue;
+    layers.push(layer);
+  }
+  return layers;
 }
 
 function drawStage(
@@ -479,7 +493,7 @@ function drawStage(
   }
   for (const layer of textDrawLayers(input, mode)) {
     drawLayer(ctx, face, layer.box, () => {
-      drawEngravedText(ctx, input, face, mode);
+      drawEngravedText(ctx, input, face, mode, layer);
     });
   }
   if (mode === "edit" && input.showGuides) drawGuide(ctx, face, input.blank);
@@ -508,14 +522,19 @@ function drawEngravedText(
   input: DrawInput,
   face: Face,
   mode: "edit" | "export",
+  layer: { text: string; fontFamily: string; box: LayerBox } = {
+    text: input.text,
+    fontFamily: input.fontFamily,
+    box: input.textLayer,
+  },
 ) {
-  const content = input.text.trim();
+  const content = layer.text.trim();
   const shown = content || (mode === "edit" ? "Your text" : "");
   if (!shown) return;
-  const width = input.textLayer.widthMm * face.scale;
-  const height = input.textLayer.heightMm * face.scale;
+  const width = layer.box.widthMm * face.scale;
+  const height = layer.box.heightMm * face.scale;
   let size = Math.max(8, height * 0.78);
-  const family = input.fontFamily || "serif";
+  const family = layer.fontFamily || "serif";
   const etch = input.baseImage && input.blank.etch === "char-wood" ? "#2a1810" : ETCH[input.blank.etch];
   ctx.fillStyle = content ? etch : "rgba(243,226,196,0.45)";
   ctx.textAlign = "center";

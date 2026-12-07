@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { layerCorners, type LayerBox } from "@/lib/design-geometry";
+import { audToCents, pricingConfig, type PricingConfig } from "@/lib/pricing-config";
 
 const ARTWORK_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
 
@@ -14,8 +15,13 @@ export function hashEngravingArtwork(dataUrl: string | null | undefined): string
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export const UPLOAD_FEE_CENTS = 1200;
-export const GIFT_WRAP_CENTS = 700;
+export function uploadFeeCents(config: PricingConfig = pricingConfig()): number {
+  return audToCents(config.uploadFeeAud);
+}
+
+export function giftWrapFeeCents(config: PricingConfig = pricingConfig()): number {
+  return audToCents(config.giftWrapFeeAud);
+}
 
 export type CoverageTier = {
   label: "Small" | "Medium" | "Large" | "XL" | "Oversize";
@@ -37,11 +43,11 @@ export function pieceCountForSku(sku: string | null | undefined): number {
   return PIECES[sku] ?? 1;
 }
 
-export function coverageForArea(areaMm2: number): CoverageTier {
-  if (!Number.isFinite(areaMm2) || areaMm2 <= 8000) return { label: "Small", cents: 0, quote: false };
-  if (areaMm2 <= 20000) return { label: "Medium", cents: 800, quote: false };
-  if (areaMm2 <= 40000) return { label: "Large", cents: 1600, quote: false };
-  if (areaMm2 <= 96000) return { label: "XL", cents: 2800, quote: false };
+export function coverageForArea(areaMm2: number, config: PricingConfig = pricingConfig()): CoverageTier {
+  const area = Number.isFinite(areaMm2) ? areaMm2 : 0;
+  for (const tier of config.coverage) {
+    if (area <= tier.maxMm2) return { label: tier.label, cents: audToCents(tier.feeAud), quote: false };
+  }
   return { label: "Oversize", cents: 0, quote: true };
 }
 
@@ -105,7 +111,7 @@ export function trimmedAreaMm2(
 
 export function uniqueUploadFeeCents(fingerprints: Array<string | null | undefined>): number {
   const unique = new Set(fingerprints.map((value) => value?.trim()).filter((value): value is string => Boolean(value)));
-  return unique.size * UPLOAD_FEE_CENTS;
+  return unique.size * uploadFeeCents();
 }
 
 export type LinePriceInput = {
@@ -129,7 +135,7 @@ export type LinePrice = {
 export function priceLine(input: LinePriceInput): LinePrice {
   const pieces = pieceCountForSku(input.sku) * Math.max(1, input.quantity);
   const coverage = coverageForArea(input.areaMm2);
-  const wrapCents = input.giftWrap ? GIFT_WRAP_CENTS : 0;
+  const wrapCents = input.giftWrap ? giftWrapFeeCents() : 0;
   const quote = input.unitCents == null || coverage.quote;
   const baseCents = input.unitCents == null ? null : input.unitCents * input.quantity;
   const coverageCents = coverage.quote ? 0 : coverage.cents * pieces;
@@ -138,28 +144,82 @@ export function priceLine(input: LinePriceInput): LinePrice {
 }
 
 /** Known dollars on a line. Quote lines still keep their gift-wrap fee. */
-export function knownLineCents(line: LinePrice): number {
+export function knownLineCents(line: LinePrice & { textFeeCents?: number; motifFeeCents?: number }): number {
+  const fees = (line.textFeeCents ?? 0) + (line.motifFeeCents ?? 0);
   if (line.lineCents != null) return line.lineCents;
-  return line.wrapCents;
+  return line.wrapCents + fees;
 }
 
 export type OrderPriceLine = LinePrice & {
   uploadFingerprint: string | null;
+  uploadFingerprints: string[];
+  textCount: number;
+  motifCount: number;
+  designKey: string;
+  textFeeCents: number;
+  motifFeeCents: number;
 };
 
-export function priceOrder(lines: Array<LinePriceInput & { uploadFingerprint?: string | null }>): {
+export function priceOrder(
+  lines: Array<
+    LinePriceInput & {
+      uploadFingerprint?: string | null;
+      uploadFingerprints?: Array<string | null | undefined>;
+      textCount?: number;
+      motifCount?: number;
+      designKey?: string | null;
+    }
+  >,
+): {
   lines: OrderPriceLine[];
   uploadCents: number;
+  textFeeCents: number;
+  motifFeeCents: number;
   rangedCents: number;
   wrapCents: number;
   hasQuote: boolean;
   display: string;
 } {
-  const priced = lines.map((line) => ({
-    ...priceLine(line),
-    uploadFingerprint: line.uploadFingerprint?.trim() || null,
-  }));
-  const uploadCents = uniqueUploadFeeCents(priced.map((line) => line.uploadFingerprint));
+  const config = pricingConfig();
+  const textFee = audToCents(config.extraTextFeeAud);
+  const motifFee = audToCents(config.extraMotifFeeAud);
+  const seenDesigns = new Set<string>();
+  let textFeeCents = 0;
+  let motifFeeCents = 0;
+  const priced = lines.map((line, index) => {
+    const base = priceLine(line);
+    const designKey = line.designKey?.trim() || `line:${index}`;
+    const textCount = line.textCount ?? 0;
+    const motifCount = line.motifCount ?? 0;
+    let lineTextFee = 0;
+    let lineMotifFee = 0;
+    if (!seenDesigns.has(designKey)) {
+      seenDesigns.add(designKey);
+      lineTextFee = textFee * Math.max(0, textCount - 1);
+      lineMotifFee = motifFee * Math.max(0, motifCount - 1);
+      textFeeCents += lineTextFee;
+      motifFeeCents += lineMotifFee;
+    }
+    const fingerprints = [
+      ...(line.uploadFingerprints ?? []),
+      line.uploadFingerprint,
+    ]
+      .map((value) => value?.trim() || null)
+      .filter((value): value is string => Boolean(value));
+    const lineCents = base.lineCents == null ? null : base.lineCents + lineTextFee + lineMotifFee;
+    return {
+      ...base,
+      lineCents,
+      uploadFingerprint: fingerprints[0] ?? null,
+      uploadFingerprints: fingerprints,
+      textCount,
+      motifCount,
+      designKey,
+      textFeeCents: lineTextFee,
+      motifFeeCents: lineMotifFee,
+    };
+  });
+  const uploadCents = uniqueUploadFeeCents(priced.flatMap((line) => line.uploadFingerprints));
   const wrapCents = priced.reduce((sum, line) => sum + line.wrapCents, 0);
   const hasQuote = priced.some((line) => line.quote);
   const quoteOnly = priced.every((line) => line.quote);
@@ -171,5 +231,5 @@ export function priceOrder(lines: Array<LinePriceInput & { uploadFingerprint?: s
   if (quoteOnly && wrapCents === 0 && uploadCents === 0) display = `${count} items - BYO Quote`;
   else if (quoteOnly) display = `Quote + $${(rangedCents / 100).toFixed(2)} AUD`;
   else if (hasQuote) display = `${money} + Quote`;
-  return { lines: priced, uploadCents, rangedCents, wrapCents, hasQuote, display };
+  return { lines: priced, uploadCents, textFeeCents, motifFeeCents, rangedCents, wrapCents, hasQuote, display };
 }

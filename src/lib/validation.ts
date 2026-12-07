@@ -97,6 +97,23 @@ export const byoSubmitSchema = z.object({
   photoAttached: z.boolean(),
 });
 
+const textLayerInput = z.object({
+  text: z.string().max(160),
+  fontId: z.string().trim().min(1).max(80),
+  layout: layerSchema,
+});
+
+const motifLayerInput = z.object({
+  motifId: z.string().trim().min(1).max(80),
+  layout: layerSchema,
+});
+
+const uploadLayerInput = z.object({
+  layout: layerSchema,
+  etchThreshold: z.number().int().min(0).max(255).nullable().optional(),
+  engravingArtwork: z.string().max(12_000_000).nullable().optional(),
+});
+
 export const submitDesignSchema = z.object({
   customerName: z.string().trim().min(1).max(120).optional(),
   customerEmail: optionalEmail(),
@@ -112,6 +129,9 @@ export const submitDesignSchema = z.object({
     text: layerSchema.nullable(),
     motif: layerSchema.nullable(),
   }),
+  texts: z.array(textLayerInput).max(12).optional(),
+  motifs: z.array(motifLayerInput).max(12).optional(),
+  uploads: z.array(uploadLayerInput).max(12).optional(),
   customerNote: z.string().trim().max(500).nullable().optional(),
   quantity: z.number().int().min(1).max(24),
   previewPng: z.string().min(32).max(520_000),
@@ -129,6 +149,9 @@ export const orderLineSchema = submitDesignSchema.pick({
   motifId: true,
   etchThreshold: true,
   layout: true,
+  texts: true,
+  motifs: true,
+  uploads: true,
   quantity: true,
   previewPng: true,
   uploadFingerprint: true,

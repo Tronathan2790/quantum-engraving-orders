@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ProductionBar } from "@/components/production-bar";
 import { DEFAULT_PICKUP_NOTE } from "@/lib/config";
 import { describeBox } from "@/lib/design-geometry";
+import { normalizeDesignSpecs } from "@/lib/design-layers";
 import {
   formatSydney,
   orderTotalLabel,
@@ -282,7 +283,7 @@ export function OrderCard({
                   {line.sku ? ` (${line.sku})` : ""} x {line.quantity}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {line.text || "No text"} · {line.motifLabel ?? "No motif"}
+                  {layerSummary(line.specs, line.text, line.motifLabel)}
                   {line.giftWrap ? " · Gift wrap +$7" : ""}
                   {line.coverageCents ? ` · ${line.coverageLabel} +$${(line.coverageCents / 100).toFixed(2)}` : ""}
                 </p>
@@ -308,20 +309,7 @@ export function OrderCard({
             ) : null}
             {order.designSpecs ? (
               <div className="min-w-0 text-sm leading-6">
-                <p>
-                  <span className="text-muted-foreground">Font: </span>
-                  {order.designSpecs.font.label}
-                </p>
-                <p>
-                  <span className="text-muted-foreground">Motif: </span>
-                  {order.designSpecs.motif?.label ?? "None"}
-                </p>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {describeBox("Text", order.designSpecs.layout.text)}
-                </p>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {describeBox("Motif", order.designSpecs.layout.motif)}
-                </p>
+                <LayerReadout specs={normalizeDesignSpecs(order.designSpecs)} />
                 <p className={order.designSpecs.safeAreaStatus === "outside" ? "text-primary" : "text-muted-foreground"}>
                   Safe area: {order.designSpecs.safeAreaStatus}
                 </p>
@@ -629,6 +617,56 @@ function emailBadgeClass(status: EmailDeliveryStatus | null): string {
   if (status === "sent") return "h-6 border-good/40 bg-good/15 text-good";
   if (status === "failed") return "h-6 border-destructive/40 bg-destructive/10 text-destructive";
   return "h-6 border-border font-normal";
+}
+
+function layerSummary(specs: Order["designSpecs"], fallbackText: string, fallbackMotif: string | null): string {
+  if (!specs) return `${fallbackText || "No text"} · ${fallbackMotif ?? "No motif"}`;
+  const design = normalizeDesignSpecs(specs);
+  const parts = [
+    ...design.texts.map((layer, index) => `Text ${index + 1}: ${layer.text.trim()}`),
+    ...design.motifs.map((layer, index) => `Motif ${index + 1}: ${layer.label}`),
+    ...design.uploads.map((layer, index) => `Upload ${index + 1}: ${layer.label}`),
+  ];
+  if (parts.length === 0) return `${fallbackText || "No text"} · ${fallbackMotif ?? "No motif"}`;
+  return parts.join(" · ");
+}
+
+function LayerReadout({ specs }: { specs: ReturnType<typeof normalizeDesignSpecs> }) {
+  return (
+    <>
+      {specs.texts.map((layer) => (
+        <div key={layer.id}>
+          <p>
+            <span className="text-muted-foreground">Text: </span>
+            {layer.text}
+          </p>
+          <p>
+            <span className="text-muted-foreground">Font: </span>
+            {layer.font.label}
+          </p>
+          <p className="text-xs leading-5 text-muted-foreground">{describeBox("Text", layer.layout)}</p>
+        </div>
+      ))}
+      {specs.motifs.map((layer) => (
+        <div key={layer.id}>
+          <p>
+            <span className="text-muted-foreground">Motif: </span>
+            {layer.label}
+          </p>
+          <p className="text-xs leading-5 text-muted-foreground">{describeBox("Motif", layer.layout)}</p>
+        </div>
+      ))}
+      {specs.uploads.map((layer) => (
+        <div key={layer.id}>
+          <p>
+            <span className="text-muted-foreground">Upload: </span>
+            {layer.label}
+          </p>
+          <p className="text-xs leading-5 text-muted-foreground">{describeBox("Upload", layer.layout)}</p>
+        </div>
+      ))}
+    </>
+  );
 }
 
 function confirmationActionLabel(order: Order, busy: boolean): string {

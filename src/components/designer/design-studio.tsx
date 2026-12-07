@@ -42,7 +42,7 @@ import {
 } from "@/lib/motif-preview";
 import { visualForKey } from "@/lib/item-visuals";
 import { designTotalLabel, designTotals, messengerHandoffBlock, priceGuideLine } from "@/lib/pricing";
-import { priceLine, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
+import { priceLine, unionArtworkAreaMm2, uploadFeeCents } from "@/lib/pricing-rules";
 import { safeRect } from "@/lib/design-geometry";
 import type { ByoMaterial, Order } from "@/lib/types";
 
@@ -152,7 +152,7 @@ export function DesignStudio({
     areaMm2: artworkArea,
     giftWrap,
   });
-  const uploadCents = uploadFingerprint ? 1200 : 0;
+  const uploadCents = uploadFingerprint ? uploadFeeCents() : 0;
   const price = linePrice.quote
     ? giftWrap
       ? "Quote + $7 AUD"

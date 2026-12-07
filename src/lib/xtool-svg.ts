@@ -1,5 +1,6 @@
 import type { Blank } from "@/lib/catalog";
 import { safeRect } from "@/lib/design-geometry";
+import { normalizeDesignSpecs } from "@/lib/design-layers";
 import type { DesignSpecs, MmLayout } from "@/lib/types";
 
 /** xTool Studio SVG import DPI. 1 inch = 25.4 mm. */
@@ -158,17 +159,23 @@ function letterPaths(letter: string): string {
     .join("");
 }
 
-export function buildXtoolSvg(blank: Blank, specs: DesignSpecs): string {
+export function buildXtoolSvg(blank: Blank, raw: DesignSpecs): string {
+  const specs = normalizeDesignSpecs(raw);
   const safe = safeRect(blank);
   const width = formatSvgNumber(mmToSvgUnits(safe.w));
   const height = formatSvgNumber(mmToSvgUnits(safe.h));
   const parts: string[] = [];
-  if (specs.text.trim() && specs.layout.text) {
-    parts.push(textPaths(specs.text, specs.layout.text, safe.x, safe.y));
+  const letterSource = specs.texts.map((layer) => layer.text).join(" ") || specs.text;
+  const letter = letterSource.match(/[A-Za-z0-9]/)?.[0] ?? "A";
+  for (const layer of specs.texts) {
+    if (!layer.text.trim()) continue;
+    parts.push(textPaths(layer.text, layer.layout, safe.x, safe.y));
   }
-  if (specs.motif && specs.layout.motif) {
-    const letter = specs.text.match(/[A-Za-z0-9]/)?.[0] ?? "A";
-    parts.push(motifGroup(specs.motif.id, specs.layout.motif, safe.x, safe.y, letter));
+  for (const layer of specs.motifs) {
+    parts.push(motifGroup(layer.motifId, layer.layout, safe.x, safe.y, letter));
+  }
+  for (const layer of specs.uploads) {
+    parts.push(motifGroup("custom", layer.layout, safe.x, safe.y, letter));
   }
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,

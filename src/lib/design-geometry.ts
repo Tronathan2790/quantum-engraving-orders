@@ -53,9 +53,10 @@ export function placementStatus(
   blank: Blank,
   text: LayerBox | null,
   motif: LayerBox | null,
+  extra: Array<LayerBox | null | undefined> = [],
 ): SafeAreaStatus {
-  if (text && boxOutsideSafe(blank, text)) return "outside";
-  if (motif && boxOutsideSafe(blank, motif)) return "outside";
+  const boxes = [text, motif, ...extra];
+  if (boxes.some((box) => box && boxOutsideSafe(blank, box))) return "outside";
   return "inside";
 }
 

@@ -42,15 +42,46 @@ export type MmLayout = {
   rotationDeg: number;
 };
 
+export type LayerFont = { id: string; label: string; family: string };
+
+/** One engraving text. Empty or whitespace-only layers are ignored. */
+export type TextLayerSpec = {
+  id: string;
+  text: string;
+  font: LayerFont;
+  layout: MmLayout;
+};
+
+/** A built-in motif. Uploads are not motifs. */
+export type MotifLayerSpec = {
+  id: string;
+  motifId: string;
+  label: string;
+  layout: MmLayout;
+};
+
+/** Customer artwork. Charged per unique file, not as a motif. */
+export type UploadLayerSpec = {
+  id: string;
+  label: string;
+  layout: MmLayout;
+  threshold: number | null;
+  artworkHash: string | null;
+};
+
 export type DesignSpecs = {
   itemSku: string;
   text: string;
-  font: { id: string; label: string; family: string };
+  font: LayerFont;
   motif: { id: string; label: string; threshold: number | null } | null;
   layout: {
     text: MmLayout | null;
     motif: MmLayout | null;
   };
+  /** Present on new orders. Old orders are filled in by normalizeDesignSpecs. */
+  texts?: TextLayerSpec[];
+  motifs?: MotifLayerSpec[];
+  uploads?: UploadLayerSpec[];
   safeAreaStatus: SafeAreaStatus;
   customerNote: string | null;
   giftWrap?: boolean;
@@ -62,6 +93,8 @@ export type DesignSpecs = {
     coverageLabel: string;
     coverageCents: number;
     uploadCents: number;
+    textFeeCents?: number;
+    motifFeeCents?: number;
     wrapCents: number;
     baseCents: number | null;
   } | null;

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 
+import { normalizeDesignSpecs } from "@/lib/design-layers";
 import { BYO_FLAG } from "@/lib/pricing";
 import type { Order } from "@/lib/types";
 
@@ -63,24 +64,7 @@ export function JobSlip({
       ) : null}
       {specs ? (
         <div className="mt-4 text-sm">
-          <p>Engraving text: {specs.text || "(none)"}</p>
-          <p>Font: {specs.font.label}</p>
-          <p>Alignment: center</p>
-          {specs.layout.text ? (
-            <p>
-              Text size {specs.layout.text.widthMm.toFixed(1)} x {specs.layout.text.heightMm.toFixed(1)} mm, rotation{" "}
-              {specs.layout.text.rotationDeg.toFixed(0)} deg
-            </p>
-          ) : null}
-          {specs.motif && specs.layout.motif ? (
-            <p>
-              Motif {specs.motif.label}: {specs.layout.motif.widthMm.toFixed(1)} x {specs.layout.motif.heightMm.toFixed(1)} mm
-              at {(specs.layout.motif.cxMm - specs.layout.motif.widthMm / 2).toFixed(1)},{" "}
-              {(specs.layout.motif.cyMm - specs.layout.motif.heightMm / 2).toFixed(1)} mm
-            </p>
-          ) : (
-            <p>Motif: none</p>
-          )}
+          <LayerList specs={normalizeDesignSpecs(specs)} />
           <p>
             Safe-area check: {specs.safeAreaStatus === "outside" ? "OUTSIDE SAFE AREA" : "inside bounds"}
           </p>
@@ -105,6 +89,40 @@ export function JobSlip({
         Print job slip
       </button>
     </article>
+  );
+}
+
+function LayerList({ specs }: { specs: ReturnType<typeof normalizeDesignSpecs> }) {
+  return (
+    <>
+      {specs.texts.length === 0 ? <p>Engraving text: (none)</p> : null}
+      {specs.texts.map((layer, index) => (
+        <div key={layer.id}>
+          <p>
+            Text {index + 1}: {layer.text}
+          </p>
+          <p>Font: {layer.font.label}</p>
+          <p>Alignment: center</p>
+          <p>
+            Text size {layer.layout.widthMm.toFixed(1)} x {layer.layout.heightMm.toFixed(1)} mm, rotation{" "}
+            {layer.layout.rotationDeg.toFixed(0)} deg
+          </p>
+        </div>
+      ))}
+      {specs.motifs.length === 0 && specs.uploads.length === 0 ? <p>Motif: none</p> : null}
+      {specs.motifs.map((layer, index) => (
+        <p key={layer.id}>
+          Motif {index + 1} {layer.label}: {layer.layout.widthMm.toFixed(1)} x {layer.layout.heightMm.toFixed(1)} mm at{" "}
+          {(layer.layout.cxMm - layer.layout.widthMm / 2).toFixed(1)}, {(layer.layout.cyMm - layer.layout.heightMm / 2).toFixed(1)} mm
+        </p>
+      ))}
+      {specs.uploads.map((layer, index) => (
+        <p key={layer.id}>
+          Upload {index + 1}: {layer.layout.widthMm.toFixed(1)} x {layer.layout.heightMm.toFixed(1)} mm at{" "}
+          {(layer.layout.cxMm - layer.layout.widthMm / 2).toFixed(1)}, {(layer.layout.cyMm - layer.layout.heightMm / 2).toFixed(1)} mm
+        </p>
+      ))}
+    </>
   );
 }
 

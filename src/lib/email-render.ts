@@ -1,4 +1,5 @@
 import { blankBySku } from "@/lib/catalog";
+import { normalizeDesignSpecs } from "@/lib/design-layers";
 import { orderConfirmationTemplate, paidInvoiceTemplate } from "@/emails/templates";
 import {
   CONTACT_EMAIL,
@@ -157,6 +158,13 @@ function lineTextLabel(text: string): string {
   return flattenEngraving(text) || "(none)";
 }
 
+function lineEngravingCopy(line: StoredOrderLine): string {
+  const layers = line.specs ? normalizeDesignSpecs(line.specs).texts.map((layer) => layer.text) : [];
+  const texts = layers.filter((text) => text.trim());
+  if (texts.length <= 1) return lineTextLabel(texts[0] ?? line.text);
+  return texts.map((text, index) => `${index + 1}. ${lineTextLabel(text)}`).join("; ");
+}
+
 function multiItem(order: Order): boolean {
   return (order.orderItems?.length ?? 0) > 1;
 }
@@ -240,7 +248,7 @@ function trayRowsHtml(order: Order): string {
       const motif = lineMotifDetail(line);
       const extras = [
         `Qty ${line.quantity}`,
-        `Text: ${lineTextLabel(line.text)}`,
+        `Text: ${lineEngravingCopy(line)}`,
         font ? `Font: ${font}` : null,
         motif ? `Image: ${motif}` : null,
         line.coverageCents > 0 ? `${line.coverageLabel} coverage +$${(line.coverageCents / 100).toFixed(2)} AUD` : null,
@@ -365,7 +373,7 @@ export function renderOrderConfirmation(order: Order): RenderedEmail {
             : `$${((line.lineCents ?? 0) / 100).toFixed(2)} AUD`;
           return [
             `${index + 1}. ${line.name}${line.sku ? ` (${line.sku})` : ""} x ${line.quantity} - ${total}`,
-            `   Text: ${lineTextLabel(line.text)}`,
+            `   Text: ${lineEngravingCopy(line)}`,
             `   Font: ${lineFontDetail(line) ?? line.fontLabel}`,
             `   Image: ${lineMotifDetail(line) ?? "none"}`,
             `   Gift wrap: ${line.giftWrap ? "Yes - +$7 AUD" : "No"}`,
@@ -436,7 +444,7 @@ function invoiceItemRows(order: Order): string {
     const font = lineFontDetail(line);
     const extras = [
       line.sku ? `SKU ${line.sku}` : null,
-      `Text: ${lineTextLabel(line.text)}`,
+      `Text: ${lineEngravingCopy(line)}`,
       font ? `Font: ${font}` : null,
       line.coverageCents > 0 ? `${line.coverageLabel} coverage +$${(line.coverageCents / 100).toFixed(2)} AUD` : null,
       line.giftWrap ? "Gift wrap +$7 AUD" : null,
@@ -467,7 +475,7 @@ function invoicePlainLine(line: StoredOrderLine, index: number): string {
     `   Qty: ${line.quantity}`,
     `   Unit price: ${lineUnitLabel(line)}`,
     `   Line total: ${lineMoney(line.lineCents, line.quote, line.wrapCents)}`,
-    `   Text: ${lineTextLabel(line.text)}`,
+    `   Text: ${lineEngravingCopy(line)}`,
     font ? `   Font: ${font}` : null,
     extras.length ? `   ${extras.join(", ")}` : null,
   ]
