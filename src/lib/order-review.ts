@@ -14,6 +14,91 @@ export type PieceTarget = {
   bundleId: string | null;
 };
 
+export type TraySnapshot<T> = {
+  id: string;
+  pieceKey: string;
+  name: string;
+  snapshot: T;
+};
+
+export type TraySession<T> = {
+  lines: TraySnapshot<T>[];
+  activeId: string | null;
+  pieceKey: string;
+  pieceName: string;
+  draft: T;
+};
+
+/** Add to order leaves no row selected. The canvas draft stays, unlinked. */
+export function saveCurrentItem<T>(session: TraySession<T>, nextId: string): TraySession<T> {
+  if (session.activeId) {
+    return {
+      ...session,
+      activeId: null,
+      lines: session.lines.map((line) =>
+        line.id === session.activeId
+          ? { ...line, pieceKey: session.pieceKey, name: session.pieceName, snapshot: session.draft }
+          : line,
+      ),
+    };
+  }
+  return {
+    ...session,
+    activeId: null,
+    lines: [
+      ...session.lines,
+      { id: nextId, pieceKey: session.pieceKey, name: session.pieceName, snapshot: session.draft },
+    ],
+  };
+}
+
+/**
+ * A piece change updates the row only while that row is being edited.
+ * Otherwise only the unlinked draft moves.
+ */
+export function changePiece<T>(
+  session: TraySession<T>,
+  pieceKey: string,
+  pieceName: string,
+  draft: T,
+): TraySession<T> {
+  if (!session.activeId) {
+    return { ...session, pieceKey, pieceName, draft };
+  }
+  return {
+    ...session,
+    pieceKey,
+    pieceName,
+    draft,
+    lines: session.lines.map((line) =>
+      line.id === session.activeId ? { ...line, pieceKey, name: pieceName, snapshot: draft } : line,
+    ),
+  };
+}
+
+/** Opening a row edits it. Opening the row already being edited deselects it. */
+export function editTrayLine<T>(session: TraySession<T>, id: string): TraySession<T> {
+  if (session.activeId === id) return stopEditing(session);
+  const line = session.lines.find((item) => item.id === id);
+  if (!line) return session;
+  return {
+    ...session,
+    activeId: id,
+    pieceKey: line.pieceKey,
+    pieceName: line.name,
+    draft: line.snapshot,
+  };
+}
+
+/** Esc or Done editing. The draft stays on the canvas and is no longer linked. */
+export function stopEditing<T>(session: TraySession<T>): TraySession<T> {
+  return { ...session, activeId: null };
+}
+
+export function orderButtonLabel(activeId: string | null): "Update item" | "Add to order" {
+  return activeId ? "Update item" : "Add to order";
+}
+
 /**
  * Changing the piece while a tray line is selected updates that line.
  * The previous piece is not left behind as a second line.

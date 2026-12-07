@@ -149,6 +149,7 @@ export function DesignStudio({
   const [reviewArtwork, setReviewArtwork] = useState<string | null>(null);
   const [blankFrame, setBlankFrame] = useState<{ key: string; image: HTMLImageElement | null } | null>(null);
   const [blankFailed, setBlankFailed] = useState(false);
+  const [blankLoading, setBlankLoading] = useState(true);
   const [blankRetry, setBlankRetry] = useState(0);
   const [tray, setTray] = useState<TrayLine[]>([]);
   const [activeTrayId, setActiveTrayId] = useState<string | null>(null);
@@ -291,35 +292,25 @@ export function DesignStudio({
     applyChoice(key);
   }
 
-  async function persistVisibleLine(previewPng: string | null) {
-    if (activeTrayId) {
-      const preview = previewPng ?? (typeof tray.find((line) => line.id === activeTrayId)?.line.previewPng === "string"
-        ? String(tray.find((line) => line.id === activeTrayId)?.line.previewPng)
-        : "");
-      setTray((current) =>
-        current.map((line) =>
-          line.id === activeTrayId
-            ? { ...line, name: choice.name, total: price, studioLayers: layers, line: payload(preview) }
-            : line,
-        ),
-      );
-      return;
-    }
-    if (!hasContent(layers) || !previewPng) return;
-    const id = `line_${traySerial.current + 1}`;
-    traySerial.current += 1;
-    if (choice.kind === "byo" && itemPhoto) trayPhotos.current.set(id, itemPhoto);
-    const motifView = previewFor(previewMemory, { itemKey: choice.key, lineId: null });
-    setTray((current) => [
-      ...current,
-      { id, name: choice.name, total: price, choiceKey: choice.key, motifView, studioLayers: layers, line: payload(previewPng) },
-    ]);
+  function stopEditingLine() {
+    setActiveTrayId(null);
   }
 
   async function showTrayLine(line: TrayLine) {
-    if (line.id !== activeTrayId && (activeTrayId || hasContent(layers))) {
+    if (line.id === activeTrayId) {
+      stopEditingLine();
+      return;
+    }
+    if (activeTrayId) {
       const preview = await stageRef.current?.exportPng();
-      await persistVisibleLine(preview ?? null);
+      const activeId = activeTrayId;
+      setTray((current) =>
+        current.map((item) =>
+          item.id === activeId
+            ? { ...item, name: choice.name, total: price, studioLayers: layers, line: payload(preview ?? String(item.line.previewPng ?? "")) }
+            : item,
+        ),
+      );
     }
     const saved = byoFields(line.line);
     let canvas = byoCanvas;
@@ -666,6 +657,7 @@ export function DesignStudio({
     const token = session.begin(selectionKey);
     setBlankFailed(false);
     const commit = (image: HTMLImageElement | null) => {
+      setBlankLoading(false);
       setBlankFrame((current) =>
         current?.key === selectionKey && current.image === image ? current : { key: selectionKey, image },
       );
@@ -685,10 +677,12 @@ export function DesignStudio({
       commit(cached.image);
       return;
     }
+    setBlankLoading(true);
     let active = true;
     void session.load(token, selectionKey, visual.previewImageUrl, loadHtmlImage).then((result) => {
       if (!active) return;
       if (result.failed) {
+        setBlankLoading(false);
         setBlankFailed(true);
         return;
       }
@@ -700,12 +694,29 @@ export function DesignStudio({
     };
   }, [selectionKey, catalogKey, stagePhoto, blankRetry]);
 
+  useEffect(() => {
+    if (!activeTrayId) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setActiveTrayId(null);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeTrayId]);
+
   return (
     <DesignerShell wide>
       <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(440px,1fr)_minmax(380px,460px)] lg:items-start">
       <div className="sticky top-0 z-20 self-start bg-[#140e0a] lg:top-5">
       <section className="overflow-hidden rounded-2xl border border-[#eccd8c]/25 bg-[#211912] p-2">
         <div className="relative h-[200px] min-h-[190px] max-h-[210px] lg:h-auto lg:max-h-none lg:min-h-0">
+        {blankLoading && !baseImage ? (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#1c1612]" aria-busy="true" aria-label="Loading piece">
+            <div className="absolute inset-0 animate-pulse bg-[linear-gradient(110deg,#1c1612_30%,#3a2e24_45%,#1c1612_60%)] bg-[length:200%_100%]" />
+            <span className="relative h-8 w-8 animate-spin rounded-full border-2 border-[#eccd8c]/30 border-t-[#f2af48]" />
+          </div>
+        ) : null}
         {blankFailed ? (
           <button
             type="button"
@@ -1233,7 +1244,8 @@ export function DesignStudio({
         {tray.length === 0 ? <p className="mt-2 text-sm text-[#eccd8c]">No saved items yet.</p> : null}
         <ul className="mt-2 space-y-2">
           {tray.map((line) => (
-            <li key={line.id} className="flex items-center justify-between gap-2 text-sm">
+            <li key={line.id} className={`rounded-xl px-2 py-1 ${line.id === activeTrayId ? "bg-[#f2af48]/10 ring-1 ring-[#f2af48]" : ""}`}>
+              <div className="flex items-center justify-between gap-2 text-sm">
               <button
                 type="button"
                 onClick={() => void showTrayLine(line)}
@@ -1241,7 +1253,9 @@ export function DesignStudio({
                 className={`min-w-0 flex-1 text-left ${line.id === activeTrayId ? "text-[#f2af48]" : ""}`}
               >
                 <span className="block truncate">{line.name}</span>
-                <span className="block truncate text-xs text-[#eccd8c]">{trayLineSummary(line.studioLayers, limits)}</span>
+                <span className="block truncate text-xs text-[#eccd8c]">
+                  {line.id === activeTrayId ? "Editing" : "Edit"} · {trayLineSummary(line.studioLayers, limits)}
+                </span>
               </button>
               <span className="text-[#f2af48]">{line.total}</span>
               <button
@@ -1255,6 +1269,12 @@ export function DesignStudio({
               >
                 Remove
               </button>
+              </div>
+              {line.id === activeTrayId ? (
+                <button type="button" className="mt-2 h-10 w-full rounded-lg border border-[#f2af48] text-xs font-semibold text-[#f2af48]" onClick={stopEditingLine}>
+                  Done editing / Start another item
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -1280,28 +1300,30 @@ export function DesignStudio({
               const preview = await stageRef.current?.exportPng();
               if (!preview) return;
               if (activeTrayId) {
+                const activeId = activeTrayId;
                 setTray((current) =>
                   current.map((line) =>
-                    line.id === activeTrayId
+                    line.id === activeId
                       ? { ...line, name: choice.name, total: price, studioLayers: layers, line: payload(preview) }
                       : line,
                   ),
                 );
+                setActiveTrayId(null);
                 return;
               }
               const id = `line_${traySerial.current + 1}`;
               traySerial.current += 1;
               if (choice.kind === "byo" && itemPhoto) trayPhotos.current.set(id, itemPhoto);
-              const motifView = previewFor(previewMemory, { itemKey: choice.key, lineId: activeTrayId });
+              const motifView = previewFor(previewMemory, { itemKey: choice.key, lineId: null });
               setTray((current) => [
                 ...current,
                 { id, name: choice.name, total: price, choiceKey: choice.key, motifView, studioLayers: layers, line: payload(preview) },
               ]);
-              setActiveTrayId(id);
+              setActiveTrayId(null);
             })();
           }}
         >
-          Add to order - {price}
+          {activeTrayId ? `Update item - ${price}` : `Add to order - ${price}`}
         </button>
       </section>
       </div>
