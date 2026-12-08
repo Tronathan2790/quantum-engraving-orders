@@ -7,6 +7,7 @@ import { Confirmation } from "@/components/designer/confirmation";
 import { DesignStudio } from "@/components/designer/design-studio";
 import { DesignerShell } from "@/components/designer/designer-shell";
 import { confirmationFromOrder } from "@/lib/design-view";
+import { isRetiredOfferKey } from "@/lib/deal-copy";
 import { isChoicePublished, resolvePublicSelection, type PublishFlags } from "@/lib/offers";
 import type { Order } from "@/lib/types";
 
@@ -44,19 +45,35 @@ export function PublicDesign() {
   }
 
   const qty = Number(search.get("qty"));
-  const selection = resolvePublicSelection({
-    item: search.get("item"),
-    sku: search.get("sku"),
-    bundle: search.get("bundle"),
-    qty: Number.isFinite(qty) ? qty : null,
-  });
-  const key = isChoicePublished(selection.key, publish) ? selection.key : "QE-BB-L";
+  const selection = resolvePublicSelection(
+    {
+      item: search.get("item"),
+      sku: search.get("sku"),
+      bundle: search.get("bundle"),
+      qty: Number.isFinite(qty) ? qty : null,
+    },
+    publish.deals === true,
+  );
+  const published = isChoicePublished(selection.key, publish);
+  const key = published ? selection.key : "QE-BB-L";
+  // With bundle deals on, an old set or bundle link (?bundle=, ?sku=, ?item=) shows a notice
+  // naming the old offer; if its item is not on sale, the fallback board opens at quantity 1
+  // with no notice. Off, links behave exactly as before.
+  const dealsOn = publish.deals === true;
+  const retired =
+    !dealsOn ? null :
+    [search.get("bundle"), search.get("sku"), search.get("item")]
+      .map((value) => value?.trim() ?? "")
+      .find((value) => value && isRetiredOfferKey(value)) ?? null;
+  const legacyOfferKey = published ? retired : null;
+  const quantity = !published && retired ? 1 : selection.quantity;
 
   return (
     <DesignStudio
       customerName=""
       preselectedItemId={key}
-      initialQuantity={selection.quantity}
+      initialQuantity={quantity}
+      legacyOfferKey={legacyOfferKey}
       publish={publish}
       token=""
       onOrdered={setOrdered}

@@ -1,7 +1,8 @@
 import { PAYID, PAYID_NAME } from "@/lib/config";
+import { RETIRED_SET_MESSAGE } from "@/lib/deal-copy";
 import { createPublicDesignSession, submitDesignLink } from "@/lib/design-links";
 import { errorResponse, json, readJson } from "@/lib/http";
-import { isChoicePublished } from "@/lib/offers";
+import { isChoicePublished, publishFlagsFromEnv } from "@/lib/offers";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { designSubmitFailure, submitDesignSchemaWithItems as submitDesignSchema } from "@/lib/validation";
 
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
   const lines = parsed.data.items?.length ? parsed.data.items : [parsed.data];
   for (const line of lines) {
     if (line.byo) continue;
+    if (line.bundleId && publishFlagsFromEnv().deals) return json({ error: RETIRED_SET_MESSAGE }, 400);
     const key = line.bundleId || line.itemSku;
     if (key && !isChoicePublished(key)) {
       return json({ error: "That item is not available yet" }, 400);

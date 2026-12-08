@@ -15,7 +15,22 @@
       "visibility": "public",
       "canvasSku": "QE-BB-L",
       "note": "Matching 3-board family set - design the shared artwork once. We apply it to the large, medium, and round boards.",
-      "pickup": "Mildura pickup"
+      "pickup": "Mildura pickup",
+      "dealItems": [
+        {
+          "sku": "QE-BB-L",
+          "qty": 1
+        },
+        {
+          "sku": "QE-BB-M",
+          "qty": 1
+        },
+        {
+          "sku": "QE-BB-R",
+          "qty": 1
+        }
+      ],
+      "autoDeal": false
     },
     {
       "id": "coaster-set",
@@ -32,7 +47,14 @@
       "visibility": "public",
       "canvasSku": "QE-MDF3-C1",
       "note": "Design the shared artwork once. The workshop repeats it across the four coasters.",
-      "pickup": null
+      "pickup": null,
+      "dealItems": [
+        {
+          "sku": "QE-MDF3-C1",
+          "qty": 4
+        }
+      ],
+      "autoDeal": true
     },
     {
       "id": "glass-pair",
@@ -49,7 +71,14 @@
       "visibility": "wine",
       "canvasSku": "QE-WG-1",
       "note": "Design the shared artwork once. The workshop repeats it on both glasses.",
-      "pickup": null
+      "pickup": null,
+      "dealItems": [
+        {
+          "sku": "QE-WG-1",
+          "qty": 2
+        }
+      ],
+      "autoDeal": true
     },
     {
       "id": "glass-4",
@@ -66,7 +95,14 @@
       "visibility": "wine",
       "canvasSku": "QE-WG-1",
       "note": "Design the shared artwork once. The workshop repeats it across the four glasses.",
-      "pickup": null
+      "pickup": null,
+      "dealItems": [
+        {
+          "sku": "QE-WG-1",
+          "qty": 4
+        }
+      ],
+      "autoDeal": true
     },
     {
       "id": "glass-6",
@@ -83,7 +119,14 @@
       "visibility": "wine",
       "canvasSku": "QE-WG-1",
       "note": "Design the shared artwork once. The workshop repeats it across the six glasses.",
-      "pickup": null
+      "pickup": null,
+      "dealItems": [
+        {
+          "sku": "QE-WG-1",
+          "qty": 6
+        }
+      ],
+      "autoDeal": true
     },
     {
       "id": "slate-4",
@@ -100,7 +143,14 @@
       "visibility": "slate",
       "canvasSku": "QE-SL-1",
       "note": "Design the shared artwork once. The workshop repeats it across the four slate coasters.",
-      "pickup": null
+      "pickup": null,
+      "dealItems": [
+        {
+          "sku": "QE-SL-1",
+          "qty": 4
+        }
+      ],
+      "autoDeal": false
     }
   ],
   "bundles": [
@@ -118,9 +168,20 @@
       "canvasSku": "QE-MDF3-C1",
       "note": "Host gift - design the shared artwork once. We apply it to the coaster set and the wine glass pair.",
       "contents": [
-        { "sku": "QE-MDF3-C4", "name": "Set of 4 engraved 3 mm MDF coasters (100 x 100 mm)", "qty": 1, "rrpAud": 29 },
-        { "sku": "QE-WG-2", "name": "Pair of engraved wine glasses (Halo 300 ml)", "qty": 1, "rrpAud": 29 }
-      ]
+        {
+          "sku": "QE-MDF3-C4",
+          "name": "Set of 4 engraved 3 mm MDF coasters (100 x 100 mm)",
+          "qty": 1,
+          "rrpAud": 29
+        },
+        {
+          "sku": "QE-WG-2",
+          "name": "Pair of engraved wine glasses (Halo 300 ml)",
+          "qty": 1,
+          "rrpAud": 29
+        }
+      ],
+      "retired": true
     },
     {
       "id": "pet-kit",
@@ -136,9 +197,20 @@
       "canvasSku": "QE-KEY-50",
       "note": "Pet kit - design the shared artwork once. We apply it to the tag and the keyring.",
       "contents": [
-        { "sku": "QE-TAG-AC", "name": "Acrylic pet tag", "qty": 1, "rrpAud": 14 },
-        { "sku": "QE-KEY-50", "name": "50 mm acrylic keyring", "qty": 1, "rrpAud": 12 }
-      ]
+        {
+          "sku": "QE-TAG-AC",
+          "name": "Acrylic pet tag",
+          "qty": 1,
+          "rrpAud": 14
+        },
+        {
+          "sku": "QE-KEY-50",
+          "name": "50 mm acrylic keyring",
+          "qty": 1,
+          "rrpAud": 12
+        }
+      ],
+      "retired": true
     }
   ]
 }

@@ -18,7 +18,17 @@ export type PricingConfig = {
   uploadFeeAud: number;
   giftWrapFeeAud: number;
   coverage: readonly CoverageTierConfig[];
+  /**
+   * Automatic bundle deals in the cart (src/lib/quantity-deals.ts). Off unless
+   * PUBLISH_BUNDLE_DEALS is on: the cart rule still needs Jason's approval.
+   */
+  bundleDeals: boolean;
 };
+
+function flagFromEnv(env: NodeJS.ProcessEnv, name: string): boolean {
+  const value = env[name]?.trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes" || value === "on";
+}
 
 function numberFromEnv(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const raw = env[name];
@@ -36,6 +46,7 @@ export function pricingConfig(env: NodeJS.ProcessEnv = process.env): PricingConf
     maxUploadsPerPiece: numberFromEnv(env, "MAX_UPLOADS_PER_PIECE", 3),
     uploadFeeAud: numberFromEnv(env, "UPLOAD_FEE", 12),
     giftWrapFeeAud: numberFromEnv(env, "GIFT_WRAP_FEE", 7),
+    bundleDeals: flagFromEnv(env, "PUBLISH_BUNDLE_DEALS"),
     coverage: [
       { label: "Small", maxMm2: numberFromEnv(env, "COVERAGE_SMALL_MAX_MM2", 8000), feeAud: numberFromEnv(env, "COVERAGE_SMALL_FEE", 0) },
       { label: "Medium", maxMm2: numberFromEnv(env, "COVERAGE_MEDIUM_MAX_MM2", 20000), feeAud: numberFromEnv(env, "COVERAGE_MEDIUM_FEE", 8) },

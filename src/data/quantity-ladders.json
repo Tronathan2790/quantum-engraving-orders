@@ -1,0 +1,35 @@
+{
+  "note": "DRAFT, pending Jason's approval. Same-SKU, same-design, pickup-only cart price ladders, used only when PUBLISH_BUNDLE_DEALS is on (off by default). Totals are the item price in AUD for quantity 1, 2, 3, ... and must rise at every step and stay below single price x quantity. Assumes one shared design setup repeated on every piece and one shared pack-out. A ladder replaces that item's pack deals (no stacking). Coverage, extra design layers, uploads and gift wrap are charged on top, as before. Shipping stays quote-only and bulk rates stay a separate manual quote: neither is in this ladder.",
+  "ladders": [
+    {
+      "sku": "QE-MDF3-C1",
+      "status": "QE Finance recommendation 2026-12-08, pending Jason's approval (only the $15 single and the $29 set price are already approved)",
+      "totalsAud": [
+        15,
+        20,
+        24.5,
+        29,
+        36.25,
+        43.5,
+        50.75,
+        58,
+        65.25,
+        72.5,
+        79.75,
+        87,
+        94.25,
+        101.5,
+        108.75,
+        116,
+        123.25,
+        130.5,
+        137.75,
+        145,
+        152.25,
+        159.5,
+        166.75,
+        174
+      ]
+    }
+  ]
+}
