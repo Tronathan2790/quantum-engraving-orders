@@ -355,7 +355,7 @@ describe("QA-D3: Remove takes the row out of the order, with Undo", () => {
     expect(TRAY_UNDO_MS).toBe(5000);
   });
 
-  it("clears the canvas only when the canvas is that row", () => {
+  it("clears the canvas (after a confirm) only when the canvas is that row", () => {
     const saved = { lineId: "line_1", signature: "anna" };
     // Open for editing: always cleared (after the confirm).
     expect(removeClearsCanvas({ lineId: "line_1", activeTrayId: "line_1", savedDraft: null, canvasSignature: "x" })).toBe(true);

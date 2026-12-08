@@ -189,7 +189,7 @@ export function DesignStudio({
   const [exitPrompt, setExitPrompt] = useState<{ options: EditExitChoice[]; then: TrayLine | null; review?: boolean } | null>(null);
   /** Bumped after "Discard" on the empty-row prompt from Review, so Review runs on the restored canvas. */
   const [reviewKick, setReviewKick] = useState(0);
-  /** Confirmation before removing the row being edited (spec 6.1). */
+  /** Confirmation before a Remove that would clear the canvas (spec 6.1). */
   const [removePrompt, setRemovePrompt] = useState<TrayLine | null>(null);
   /** The last removed tray row, for the 5 s Undo. */
   const [trayUndo, setTrayUndo] = useState<{
@@ -477,9 +477,20 @@ export function DesignStudio({
     openTrayLine(line);
   }
 
-  /** Remove from the tray. The row being edited asks first (spec 6.1); others go at once with Undo. */
+  /**
+   * Remove from the tray. When that row's design is on the canvas (being edited, or the
+   * same saved design still shown) it asks first, since the canvas will be cleared
+   * (spec 6.1, Design Lead 8 Dec). Other rows go at once, canvas untouched, with Undo.
+   */
   function requestRemove(line: TrayLine) {
-    if (line.id === activeTrayId) {
+    if (
+      removeClearsCanvas({
+        lineId: line.id,
+        activeTrayId,
+        savedDraft: savedDraft.current,
+        canvasSignature: currentDraftSignature(),
+      })
+    ) {
       setRemovePrompt(line);
       return;
     }
@@ -939,8 +950,9 @@ export function DesignStudio({
     return () => window.clearTimeout(timer);
   }, [trayUndo]);
 
+  const removeOpen = removePrompt !== null;
   useEffect(() => {
-    if (!activeTrayId) return;
+    if (!activeTrayId && !removeOpen) return;
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -948,7 +960,7 @@ export function DesignStudio({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activeTrayId]);
+  }, [activeTrayId, removeOpen]);
 
   return (
     <DesignerShell wide>

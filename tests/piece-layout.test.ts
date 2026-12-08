@@ -89,12 +89,12 @@ describe("piece switch keeps the design and moves it as a group", () => {
     });
   });
 
-  it("an upload is re-centred at 60% of the shorter safe side (spec 2.4 / 2.6)", () => {
-    const [upload] = remapForPiece(large, round, [{ type: "upload", layout: box(150, 100, 100, 50) }]);
-    expect(upload.layout.cxMm).toBe(100);
-    expect(upload.layout.cyMm).toBe(100);
-    expect(upload.layout.widthMm).toBeCloseTo(84, 6);
-    expect(upload.layout.heightMm).toBeCloseTo(42, 6);
+  it("an upload keeps its size and moves with the group (spec 2.6 re-centring waits for Jason)", () => {
+    const placed = box(150, 100, 100, 50, 15);
+    const [upload] = remapForPiece(large, round, [{ type: "upload", layout: placed }]);
+    const shift = { x: safeCentre(round).x - safeCentre(large).x, y: safeCentre(round).y - safeCentre(large).y };
+    expect(upload.layout).toEqual({ ...placed, cxMm: placed.cxMm + shift.x, cyMm: placed.cyMm + shift.y });
+    // New uploads are still placed at 60% of the shorter safe side (spec 2.4).
     expect(uploadBox(round, 1, { cxMm: 100, cyMm: 100, rotationDeg: 0 }).widthMm).toBeCloseTo(84, 6);
   });
 });
@@ -144,8 +144,8 @@ describe("switching straight back", () => {
 describe("the untouched starter layout follows the piece", () => {
   const starter = initialLayers(large);
   const fresh = [
-    { type: "text", layout: starter.text },
-    { type: "motif", layout: starter.motif },
+    { id: "text-1", type: "text", layout: starter.text },
+    { id: "motif-1", type: "motif", layout: starter.motif },
   ];
 
   it("a fresh studio switched to Round Board gets Round Board's starter layout, inside the safe area", () => {
@@ -160,6 +160,11 @@ describe("the untouched starter layout follows the piece", () => {
     const nudged = [fresh[0], { type: "motif", layout: { ...starter.motif, cxMm: starter.motif.cxMm + 5 } }];
     expect(isStarterLayout(large, nudged)).toBe(false);
     expect(remapForPiece(large, round, nudged)[0].layout.widthMm).toBe(starter.text.widthMm);
-    expect(isStarterLayout(large, [...fresh, { type: "text", layout: starter.text }])).toBe(false);
+    expect(isStarterLayout(large, [...fresh, { id: "text-2", type: "text", layout: starter.text }])).toBe(false);
+  });
+
+  it("an added layer or upload is never treated as a starter layer, even at the starter spot", () => {
+    expect(isStarterLayout(large, [{ id: "text-m1", type: "text", layout: starter.text }])).toBe(false);
+    expect(isStarterLayout(large, [fresh[0], { id: "upload-x", type: "upload", layout: starter.motif }])).toBe(false);
   });
 });

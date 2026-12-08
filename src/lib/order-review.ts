@@ -249,7 +249,7 @@ export function reviewNeedsEmptyPrompt(input: { activeTrayId: string | null; has
   return Boolean(input.activeTrayId) && !input.hasContent;
 }
 
-/** Confirmation before removing the row being edited (designer-v2 spec 6.1). */
+/** Confirmation before a Remove that clears the canvas: the row being edited, or its unchanged saved design on screen (spec 6.1). */
 export const REMOVE_ACTIVE_COPY = {
   title: "Remove this item?",
   body: "Its design and any unsaved changes on the canvas will be cleared.",

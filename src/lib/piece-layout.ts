@@ -8,7 +8,10 @@ const MIN_WIDTH_MM = 4;
 const MIN_HEIGHT_MM = 3;
 
 type Sized = Pick<LayerBox, "widthMm" | "heightMm" | "rotationDeg">;
-type Placed = { type: string; layout: LayerBox };
+type Placed = { id?: string; type: string; layout: LayerBox };
+
+/** Ids of the starter layers the studio creates itself (legacyDraft). */
+const STARTER_IDS: Record<string, string> = { text: "text-1", motif: "motif-1" };
 
 export function boxFits(blank: Blank, box: LayerBox): boolean {
   return !boxOutsideSafe(blank, box);
@@ -66,8 +69,8 @@ export function uploadBox(
  * Switching piece keeps each layer's mm size, rotation and the arrangement, and moves
  * the whole group by the change in safe-area centre. Nothing is scaled or clamped, so
  * a layer may end up outside; the studio then warns and offers Preview fit / Undo switch.
- * Uploads follow spec §2.6: re-centred at the 60% size. The untouched starter layout
- * (nothing placed by the customer) takes the new piece's starter layout instead.
+ * Uploads move the same way (spec 2.6 re-centring is unresolved, see below). The untouched
+ * starter layout (nothing placed by the customer) takes the new piece's starter layout instead.
  */
 function sameBox(a: LayerBox, b: LayerBox): boolean {
   const near = (x: number, y: number) => Math.abs(x - y) < 0.01;
@@ -75,14 +78,16 @@ function sameBox(a: LayerBox, b: LayerBox): boolean {
 }
 
 /**
- * True when nobody has placed anything yet: the layers are the piece's starter text and/or
- * starter motif, still exactly where the studio put them (typing text does not move it).
+ * True when nobody has placed anything yet: the layers are only the studio's own starter
+ * text and/or starter motif, still exactly where the studio put them (typing text does not
+ * move it). Added layers and uploads never count, so they are never reset (Design Lead, 8 Dec).
  */
 export function isStarterLayout(blank: Blank, layers: readonly Placed[]): boolean {
   if (!layers.length) return false;
   const starter = initialLayers(blank);
   const kinds = layers.map((layer) => layer.type);
   if (kinds.filter((kind) => kind === "text").length > 1 || kinds.filter((kind) => kind === "motif").length > 1) return false;
+  if (layers.some((layer) => layer.id !== undefined && layer.id !== STARTER_IDS[layer.type])) return false;
   return layers.every(
     (layer) =>
       (layer.type === "text" && sameBox(layer.layout, starter.text)) ||
@@ -100,13 +105,9 @@ export function remapForPiece<L extends Placed>(from: Blank, to: Blank, layers: 
   const b = safeCentre(to);
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  return layers.map((layer) => {
-    if (layer.type === "upload") {
-      const aspect = layer.layout.widthMm / Math.max(0.01, layer.layout.heightMm);
-      return { ...layer, layout: uploadBox(to, aspect, { cxMm: b.x, cyMm: b.y, rotationDeg: layer.layout.rotationDeg }) };
-    }
-    return { ...layer, layout: { ...layer.layout, cxMm: layer.layout.cxMm + dx, cyMm: layer.layout.cyMm + dy } };
-  });
+  // Uploads move with the group too. Spec 2.6's re-centre at 60% conflicts with "placement is
+  // not lost" and is waiting for Jason, so a customer's upload placement is kept meanwhile.
+  return layers.map((layer) => ({ ...layer, layout: { ...layer.layout, cxMm: layer.layout.cxMm + dx, cyMm: layer.layout.cyMm + dy } }));
 }
 
 function groupBounds(boxes: LayerBox[]) {
