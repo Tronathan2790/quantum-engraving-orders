@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import { googleReviewUrl, orderHasReviewChannel, reviewEmail, reviewMessengerText } from "@/lib/reviews";
+import { STAGING_REVIEW } from "@/lib/staging-review";
 import type { Order, WebhookStatus } from "@/lib/types";
 
 export type WebhookDelivery = {
@@ -71,7 +72,8 @@ export function designerCreatedPayload(order: DesignerWebhookOrder) {
 }
 
 async function postSignedBody(rawBody: string): Promise<WebhookDelivery> {
-  const url = process.env.ORDER_COMPLETED_WEBHOOK_URL?.trim();
+  // Staging review build: the webhook is never called.
+  const url = STAGING_REVIEW ? "" : process.env.ORDER_COMPLETED_WEBHOOK_URL?.trim();
   if (!url) {
     return { webhookStatus: "not_configured", webhookError: null };
   }

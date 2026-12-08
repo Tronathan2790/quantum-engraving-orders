@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+import { STAGING_REVIEW } from "@/lib/staging-review";
 import { DEV_DASHBOARD_PASSWORD, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS } from "@/lib/config";
 
 export { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS };
@@ -21,6 +22,7 @@ export function apiKeyConfigured(): boolean {
 }
 
 export function webhookConfigured(): boolean {
+  if (STAGING_REVIEW) return false;
   return Boolean(process.env.ORDER_COMPLETED_WEBHOOK_URL?.trim());
 }
 

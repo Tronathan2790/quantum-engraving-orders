@@ -2,6 +2,7 @@ import setsFile from "@/data/sets.json";
 import { BLANKS, blankBySku, type Blank, type EtchMode } from "@/lib/catalog";
 import { BYO_FLAG } from "@/lib/pricing";
 import type { BundleDetails, ByoDetails, ByoMaterial, DesignSpecs } from "@/lib/types";
+import { STAGING_REVIEW } from "@/lib/staging-review";
 
 export type SetVisibility = "public" | "wine" | "slate" | "pet";
 
@@ -119,7 +120,8 @@ export function publishFlagsFromEnv(env: Record<string, string | undefined> = pr
     tumbler: envFlag(env, "PUBLISH_TUMBLER"),
     slate: envFlag(env, "PUBLISH_SLATE_SETS"),
     pet: envFlag(env, "PUBLISH_PET_KIT"),
-    deals: envFlag(env, "PUBLISH_BUNDLE_DEALS"),
+    // Staging review build only: deals are always on in this Preview.
+    deals: STAGING_REVIEW || envFlag(env, "PUBLISH_BUNDLE_DEALS"),
   };
 }
 

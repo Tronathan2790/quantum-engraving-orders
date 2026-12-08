@@ -1,3 +1,5 @@
+import { STAGING_REVIEW } from "@/lib/staging-review";
+
 /**
  * Finance rules for engraving add-ons. Amounts are AUD including GST.
  * Override any value with the matching environment variable. Logic reads this
@@ -46,7 +48,8 @@ export function pricingConfig(env: NodeJS.ProcessEnv = process.env): PricingConf
     maxUploadsPerPiece: numberFromEnv(env, "MAX_UPLOADS_PER_PIECE", 3),
     uploadFeeAud: numberFromEnv(env, "UPLOAD_FEE", 12),
     giftWrapFeeAud: numberFromEnv(env, "GIFT_WRAP_FEE", 7),
-    bundleDeals: flagFromEnv(env, "PUBLISH_BUNDLE_DEALS"),
+    // Staging review build only: deals are always on in this Preview.
+    bundleDeals: STAGING_REVIEW || flagFromEnv(env, "PUBLISH_BUNDLE_DEALS"),
     coverage: [
       { label: "Small", maxMm2: numberFromEnv(env, "COVERAGE_SMALL_MAX_MM2", 8000), feeAud: numberFromEnv(env, "COVERAGE_SMALL_FEE", 0) },
       { label: "Medium", maxMm2: numberFromEnv(env, "COVERAGE_MEDIUM_MAX_MM2", 20000), feeAud: numberFromEnv(env, "COVERAGE_MEDIUM_FEE", 8) },

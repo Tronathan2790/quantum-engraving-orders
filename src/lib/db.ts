@@ -5,6 +5,8 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import type { Pool, QueryResult } from "pg";
 
+import { STAGING_REVIEW, STAGING_SQLITE_PATH } from "@/lib/staging-review";
+
 /**
  * SQLite (built-in node:sqlite) for local dev, Postgres when DATABASE_URL is a
  * postgres connection string. SQLITE_PATH always wins so tests can force a
@@ -179,6 +181,8 @@ export async function resetDbForTests(): Promise<void> {
 function resolveTarget():
   | { kind: "sqlite"; filename: string }
   | { kind: "postgres"; url: string } {
+  // Staging review build: never the shared database.
+  if (STAGING_REVIEW) return { kind: "sqlite", filename: STAGING_SQLITE_PATH };
   const sqlitePath = process.env.SQLITE_PATH?.trim();
   if (sqlitePath) return { kind: "sqlite", filename: sqlitePath };
 

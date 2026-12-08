@@ -5,6 +5,7 @@ import { databaseDialect, getDb, type Sql } from "@/lib/db";
 import { EmailRequestError } from "@/lib/email-errors";
 import { renderOrderConfirmation, renderPaidInvoice, sanitizeHeader } from "@/lib/email-render";
 import { getOrder, OrderNotFoundError } from "@/lib/orders";
+import { STAGING_REVIEW } from "@/lib/staging-review";
 import type { Order } from "@/lib/types";
 
 export { EmailRequestError };
@@ -64,7 +65,8 @@ function replyToAddress(): string {
 }
 
 async function postResend(input: { to: string; subject: string; html: string; text: string }): Promise<string> {
-  const key = process.env.RESEND_API_KEY?.trim();
+  // Staging review build: no email is ever sent.
+  const key = STAGING_REVIEW ? "" : process.env.RESEND_API_KEY?.trim();
   if (!key) throw new Error(NOT_CONFIGURED);
   const to = sanitizeHeader(input.to);
   const subject = sanitizeHeader(input.subject);
