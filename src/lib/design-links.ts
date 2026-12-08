@@ -5,6 +5,7 @@ import { DEFAULT_DESIGN_LINK_HOURS, MAX_PREVIEW_BYTES, PAYID } from "@/lib/confi
 import { databaseDialect, getDb, type Sql } from "@/lib/db";
 import { describeBox, placementStatus, pngDataUrlBytes, webhookTotalAud } from "@/lib/design-geometry";
 import { confirmationFromOrder, isDesignToken, type DesignLinkView } from "@/lib/design-view";
+import { RETIRED_SET_MESSAGE } from "@/lib/deal-copy";
 import {
   bundleById,
   byoBlank,
@@ -142,15 +143,23 @@ export async function createPublicDesignSession(input: PublicDesignSessionInput)
   quantity: number;
 }> {
   const requested = requestedDesignKey(input);
-  if (requested && isKnownDesignItem(requested) && !isChoicePublished(requested)) {
+  const deals = publishFlagsFromEnv().deals === true;
+  // With bundle deals on, old bundle links (e.g. ?bundle=host-gift) open the first single
+  // item instead of failing. With them off, bundles behave exactly as before.
+  const retiredBundle = deals && requested ? bundleById(requested)?.retired === true : false;
+  if (requested && !retiredBundle && isKnownDesignItem(requested) && !isChoicePublished(requested)) {
     throw new DesignLinkInputError("That set is not available yet");
   }
-  const selection = resolvePublicSelection({
-    item: input.item,
-    sku: input.sku,
-    qty: input.qty,
-    bundle: input.bundle,
-  });
+  const selection = resolvePublicSelection(
+    {
+      item: input.item,
+      sku: input.sku,
+      qty: input.qty,
+      bundle: input.bundle,
+    },
+    deals,
+  );
+  if (!isChoicePublished(selection.key)) throw new DesignLinkInputError("That item is not available yet");
   const db = await getDb();
   const token = createDesignToken();
   const now = new Date();
@@ -284,6 +293,28 @@ function submittedArtworkHash(
     }
   }
   return hashEngravingArtwork(layer.engravingArtwork);
+}
+
+
+/**
+ * With bundle deals on, customers buy single items and the cart applies the deals. A
+ * stale page can still send a set SKU or a bundle id: a same-item set (e.g. QE-WG-4)
+ * becomes its single item with the set's piece count as quantity, and the cart prices it
+ * at the same pack price (one line, one design). Mixed sets and bundles are refused with
+ * a clear message. Only called when the switch is on; off, sets and bundles sell as before.
+ */
+export function singleItemLine<T extends { itemSku?: string | null; bundleId?: string | null; quantity: number; byo?: unknown }>(
+  line: T,
+): T {
+  if (line.byo) return line;
+  if (line.bundleId) throw new DesignLinkInputError(RETIRED_SET_MESSAGE);
+  const set = line.itemSku ? setBySku(line.itemSku) : undefined;
+  if (!set) return line;
+  const sameType = set.dealItems.length === 1 ? set.dealItems[0] : null;
+  if (!sameType) throw new DesignLinkInputError(RETIRED_SET_MESSAGE);
+  const quantity = line.quantity * sameType.qty;
+  if (quantity > 24) throw new DesignLinkInputError("Quantity must be 24 or fewer");
+  return { ...line, itemSku: sameType.sku, quantity };
 }
 
 function buildSpecs(input: SubmitDesignInput): {
@@ -434,9 +465,9 @@ function webhookEngraving(
 
 export async function submitDesignLink(token: string, input: SubmitDesignInput): Promise<Order> {
   if (!isDesignToken(token)) throw new DesignLinkNotFoundError();
-  const sources = input.items?.length
-    ? input.items.map((line) => ({ ...input, ...line, items: undefined }))
-    : [input];
+  const sources = (
+    input.items?.length ? input.items.map((line) => ({ ...input, ...line, items: undefined })) : [input]
+  ).map((line) => (publishFlagsFromEnv().deals ? singleItemLine(line) : line));
   const builtLines = sources.map((line) => {
     const built = buildSpecs(line);
     const uploads = built.specs.uploads ?? [];
@@ -517,6 +548,10 @@ export async function submitDesignLink(token: string, input: SubmitDesignInput):
           motifFeeCents: price.motifFeeCents,
           wrapCents: price.wrapCents,
           baseCents: price.baseCents,
+          dealCents: price.dealCents,
+          dealLabel: price.dealLabel,
+          dealShared: price.dealShared,
+          dealGroup: price.dealGroup,
         },
       },
     };

@@ -1,4 +1,5 @@
 import { blankBySku } from "@/lib/catalog";
+import { lineDealNote, orderDealSummary } from "@/lib/deal-copy";
 import { normalizeDesignSpecs } from "@/lib/design-layers";
 import { pricingConfig } from "@/lib/pricing-config";
 import { giftWrapFeeCents } from "@/lib/pricing-rules";
@@ -190,7 +191,32 @@ function lineAddonNotes(line: StoredOrderLine): string[] {
   }
   const extra = (line.specs?.pricing?.textFeeCents ?? 0) + (line.specs?.pricing?.motifFeeCents ?? 0);
   if (extra > 0) notes.push(`Extra layers: +$${(extra / 100).toFixed(2)} AUD`);
+  const deal = lineDealNote(
+    line.specs?.pricing?.dealLabel,
+    line.specs?.pricing?.dealCents ?? 0,
+    line.specs?.pricing?.dealShared === true,
+  );
+  if (deal) notes.push(deal);
   return notes;
+}
+
+/** Total bundle-deal saving on the order (already taken off the line totals). */
+function orderDealCents(order: Order): number {
+  return (order.orderItems ?? []).reduce((sum, line) => sum + (line.specs?.pricing?.dealCents ?? 0), 0);
+}
+
+function dealSummary(order: Order): string | null {
+  // Name the deal only when the order has exactly one: a single line, or one deal shared
+  // across lines. Separate deals on different designs are listed per line instead, even
+  // when they carry the same label (QD-12: A2+A2 and B2+B2 are two deals "for 4").
+  const dealLines = (order.orderItems ?? []).filter((line) => (line.specs?.pricing?.dealCents ?? 0) > 0);
+  const labels = new Set(dealLines.map((line) => line.specs?.pricing?.dealLabel).filter(Boolean));
+  const groups = new Set(dealLines.map((line) => line.specs?.pricing?.dealGroup ?? null));
+  const single =
+    labels.size === 1 &&
+    groups.size === 1 &&
+    (dealLines.length === 1 || dealLines.every((line) => line.specs?.pricing?.dealShared === true));
+  return orderDealSummary(orderDealCents(order), payableLabel(order), single ? (dealLines[0].specs?.pricing?.dealLabel ?? null) : null);
 }
 
 function multiItem(order: Order): boolean {
@@ -342,6 +368,11 @@ function detailRows(order: Order): string {
     const cents = order.giftWrapPriceAud ? Math.round(order.giftWrapPriceAud * 100) : configuredWrapCents();
     rows.push({ label: "Gift-ready wrap", value: wrapAmount(cents) });
   }
+  const deal = dealSummary(order);
+  if (deal) {
+    const split = deal.indexOf(": ");
+    rows.push({ label: deal.slice(0, split), value: deal.slice(split + 2) });
+  }
   return (
     trayRowsHtml(order) +
     rows
@@ -451,6 +482,7 @@ export function renderOrderConfirmation(order: Order): RenderedEmail {
       ? `Custom artwork: +$${(order.designSpecs.pricing.uploadCents / 100).toFixed(2)} AUD`
       : null,
     order.giftWrap ? `Gift-ready wrap: ${wrapAmount(order.giftWrapPriceAud ? Math.round(order.giftWrapPriceAud * 100) : configuredWrapCents())}` : null,
+    dealSummary(order),
     skuLine(order),
     multiItem(order) ? null : quoted ? `Engraving: ${quoted}` : null,
     ...(multiItem(order) || !order.designSpecs
@@ -643,6 +675,7 @@ export function renderPaidInvoice(order: Order): RenderedEmail {
     multiItem(order) ? null : `Unit price: ${money(unit)}`,
     ...(multiItem(order) ? [] : singleAddonNotes(order)),
     multiItem(order) ? null : order.giftWrap ? `Gift-ready wrap: ${wrapAmount(order.giftWrapPriceAud ? Math.round(order.giftWrapPriceAud * 100) : configuredWrapCents())}` : null,
+    dealSummary(order),
     `Subtotal: ${totalText}`,
     `Total Paid (AUD): ${totalText}`,
     "Balance Due (AUD): $0.00",
