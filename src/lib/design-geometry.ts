@@ -38,15 +38,25 @@ export function layerCorners(box: LayerBox): Array<{ x: number; y: number }> {
   }));
 }
 
+/**
+ * Every rotated corner must sit inside the safe rectangle. On a round face it must
+ * also sit inside the face circle itself, with no extra margin (QE Design Lead, 8 Dec).
+ */
 export function boxOutsideSafe(blank: Blank, box: LayerBox): boolean {
   const safe = safeRect(blank);
-  return layerCorners(box).some(
+  const corners = layerCorners(box);
+  const outsideRect = corners.some(
     (point) =>
       point.x < safe.x - EDGE_TOLERANCE_MM ||
       point.y < safe.y - EDGE_TOLERANCE_MM ||
       point.x > safe.x + safe.w + EDGE_TOLERANCE_MM ||
       point.y > safe.y + safe.h + EDGE_TOLERANCE_MM,
   );
+  if (outsideRect || blank.shape !== "round") return outsideRect;
+  const radius = Math.min(blank.faceWidthMm, blank.faceHeightMm) / 2;
+  const cx = blank.faceWidthMm / 2;
+  const cy = blank.faceHeightMm / 2;
+  return corners.some((point) => Math.hypot(point.x - cx, point.y - cy) > radius + EDGE_TOLERANCE_MM);
 }
 
 export function placementStatus(

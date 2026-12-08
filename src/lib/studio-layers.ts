@@ -1,6 +1,7 @@
 import { fontById, motifById, type Blank } from "@/lib/catalog";
 import { designFeeKey } from "@/lib/design-layers";
-import { initialLayers, layerCorners, safeRect, type LayerBox } from "@/lib/design-geometry";
+import { initialLayers, layerCorners, type LayerBox } from "@/lib/design-geometry";
+import { placeNewBox } from "@/lib/piece-layout";
 import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import { layerLimits, pricingConfig, type PricingConfig, type layerLimits as LimitsFn } from "@/lib/pricing-config";
 
@@ -40,8 +41,6 @@ export type RemovedLayer = {
   index: number;
   label: string;
 };
-
-const OFFSET_MM = 6;
 
 export function defaultLimits(): LayerLimits {
   return layerLimits();
@@ -136,34 +135,11 @@ export function framingLine(limits: LayerLimits): string {
   return `Your first text and first motif are included. Extra text is +$${text} each. Extra motifs are +$${motif} each.`;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  if (max < min) return min;
-  return Math.min(max, Math.max(min, value));
-}
-
-function clampLayout(box: LayerBox, blank: Blank): LayerBox {
-  const widthMm = clamp(box.widthMm, 4, blank.faceWidthMm);
-  const heightMm = clamp(box.heightMm, 3, blank.faceHeightMm);
-  return {
-    ...box,
-    widthMm,
-    heightMm,
-    cxMm: clamp(box.cxMm, widthMm / 5, blank.faceWidthMm - widthMm / 5),
-    cyMm: clamp(box.cyMm, heightMm / 5, blank.faceHeightMm - heightMm / 5),
-  };
-}
-
+/** Default size for the kind, placed by the spec rule in piece-layout (centre, then +6 / -6 mm, then centre). */
 export function placeLayer(blank: Blank, kind: "text" | "motif" | "upload", previous: LayerBox | null): LayerBox {
   const seeded = initialLayers(blank);
   const base = kind === "text" ? seeded.text : seeded.motif;
-  const safe = safeRect(blank);
-  const centered = {
-    ...base,
-    cxMm: safe.x + safe.w / 2,
-    cyMm: safe.y + safe.h / 2,
-  };
-  if (!previous) return clampLayout(centered, blank);
-  return clampLayout({ ...centered, cxMm: previous.cxMm + OFFSET_MM, cyMm: previous.cyMm + OFFSET_MM }, blank);
+  return placeNewBox(blank, { widthMm: base.widthMm, heightMm: base.heightMm, rotationDeg: base.rotationDeg }, previous);
 }
 
 let serial = 1;

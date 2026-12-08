@@ -22,6 +22,12 @@ import {
   editExitCopy,
   draftSignature,
   planEditExit,
+  removeClearsCanvas,
+  removeTrayLine,
+  restoreTrayLine,
+  reviewNeedsEmptyPrompt,
+  REMOVE_ACTIVE_COPY,
+  TRAY_UNDO_MS,
   type EditExitChoice,
   type EditExitVia,
   type ReviewTrayLine,
@@ -32,6 +38,7 @@ import {
   placementStatus,
   type LayerBox,
 } from "@/lib/design-geometry";
+import { proposeFit, remapForPiece, sameLayers, SWITCH_COPY } from "@/lib/piece-layout";
 import {
   BYO_KEY,
   BYO_MATERIALS,
@@ -75,7 +82,6 @@ import {
   legacyDraft,
   limitsFromCatalog,
   moveLayer,
-  placeLayer,
   layerLines,
   quoteLayers,
   removeLayer,
@@ -180,7 +186,30 @@ export function DesignStudio({
   const savedDraft = useRef<{ lineId: string; signature: string } | null>(null);
   /** The row as it was when editing began, for Discard and for spotting unsaved changes. */
   const editBaseline = useRef<{ line: TrayLine; signature: string } | null>(null);
-  const [exitPrompt, setExitPrompt] = useState<{ options: EditExitChoice[]; then: TrayLine | null } | null>(null);
+  const [exitPrompt, setExitPrompt] = useState<{ options: EditExitChoice[]; then: TrayLine | null; review?: boolean } | null>(null);
+  /** Bumped after "Discard" on the empty-row prompt from Review, so Review runs on the restored canvas. */
+  const [reviewKick, setReviewKick] = useState(0);
+  /** Confirmation before removing the row being edited (spec 6.1). */
+  const [removePrompt, setRemovePrompt] = useState<TrayLine | null>(null);
+  /** The last removed tray row, for the 5 s Undo. */
+  const [trayUndo, setTrayUndo] = useState<{
+    line: TrayLine;
+    index: number;
+    photo: HTMLImageElement | undefined;
+    wasActive: boolean;
+    baseline: { line: TrayLine; signature: string } | null;
+    saved: { lineId: string; signature: string } | null;
+    canvas: { choiceKey: string; layers: StudioLayer[]; selectedId: string | null } | null;
+  } | null>(null);
+  /** The layout before the last piece switch, for Undo switch and switching straight back. */
+  const [pieceSwitch, setPieceSwitch] = useState<{
+    fromKey: string;
+    fromLayers: StudioLayer[];
+    toKey: string;
+    toLayers: StudioLayer[];
+  } | null>(null);
+  /** Preview fit: the proposed layout, shown until Apply fit or Cancel. `layers` null = cannot fit. */
+  const [fitPreview, setFitPreview] = useState<{ base: StudioLayer[]; layers: StudioLayer[] | null } | null>(null);
   const photoRequest = useRef(0);
   const motifRequest = useRef(0);
 
@@ -203,7 +232,9 @@ export function DesignStudio({
     }
     return next;
   }, [layers, imageVersion]);
-  const stageLayers: StageLayer[] = layers.map((layer) => ({
+  const previewingFit = fitPreview !== null && fitPreview.base === layers && fitPreview.layers !== null;
+  const shownLayers = previewingFit && fitPreview?.layers ? fitPreview.layers : layers;
+  const stageLayers: StageLayer[] = shownLayers.map((layer) => ({
     id: layer.id,
     kind: layer.type,
     text: layer.type === "text" ? layer.text : "",
@@ -259,52 +290,76 @@ export function DesignStudio({
   function applyChoice(key: string, canvas = byoCanvas) {
     const next = resolveChoice(key, canvas);
     setChoiceKey(next.key);
-    setLayers((current) =>
-      current.map((layer, index) => ({
-        ...layer,
-        layout: placeLayer(next.blank, layer.type, index === 0 ? null : current[index - 1].layout),
-      })),
+    setLayers((current) => remapForPiece(blank, next.blank, current));
+    setPieceSwitch(null);
+    setFitPreview(null);
+  }
+
+  /** Puts the canvas on another piece with the given layers. An open tray row follows it. */
+  function showOnPiece(next: ReturnType<typeof resolveChoice>, nextLayers: StudioLayer[]) {
+    setChoiceKey(next.key);
+    setLayers(nextLayers);
+    setFitPreview(null);
+    if (!activeTrayId) return;
+    const nextQuote = quoteLayers({
+      layers: nextLayers,
+      unitCents: next.unitCents,
+      sku: next.orderSku,
+      quantity,
+      giftWrap,
+      itemName: next.name,
+      limits,
+      config: fees,
+    });
+    const retargeted = applyPieceToTray(tray, activeTrayId, {
+      key: next.key,
+      name: next.name,
+      orderSku: next.orderSku,
+      bundleId: next.bundle?.id ?? null,
+    });
+    setTray(
+      retargeted.tray.map((line) =>
+        line.id === activeTrayId ? { ...line, total: nextQuote.totalLabel, studioLayers: nextLayers } : line,
+      ),
     );
   }
 
-  function repositionLayers(nextBlank: typeof blank, source: StudioLayer[]): StudioLayer[] {
-    return source.map((layer, index) => ({
-      ...layer,
-      layout: placeLayer(nextBlank, layer.type, index === 0 ? null : source[index - 1].layout),
-    }));
-  }
-
+  /**
+   * Piece switch (Design Lead spec): keep mm size, rotation and arrangement, and move the
+   * group with the safe-area centre. No silent scale or clamp. Switching straight back
+   * restores the earlier layout exactly.
+   */
   function selectChoice(key: string) {
     const next = resolveChoice(key, byoCanvas);
-    if (activeTrayId) {
-      const repositioned = repositionLayers(next.blank, layers);
-      const nextQuote = quoteLayers({
-        layers: repositioned,
-        unitCents: next.unitCents,
-        sku: next.orderSku,
-        quantity,
-        giftWrap,
-        itemName: next.name,
-        limits,
-        config: fees,
-      });
-      const retargeted = applyPieceToTray(tray, activeTrayId, {
-        key: next.key,
-        name: next.name,
-        orderSku: next.orderSku,
-        bundleId: next.bundle?.id ?? null,
-      });
-      setChoiceKey(next.key);
-      setLayers(repositioned);
-      setTray(
-        retargeted.tray.map((line) =>
-          line.id === activeTrayId ? { ...line, total: nextQuote.totalLabel, studioLayers: repositioned } : line,
-        ),
-      );
-      return;
-    }
-    setActiveTrayId(null);
-    applyChoice(key);
+    if (next.key === choice.key) return;
+    const goingBack = pieceSwitch !== null && pieceSwitch.fromKey === next.key && sameLayers(pieceSwitch.toLayers, layers);
+    const moved = goingBack && pieceSwitch ? pieceSwitch.fromLayers : remapForPiece(blank, next.blank, layers);
+    setPieceSwitch(goingBack ? null : { fromKey: choice.key, fromLayers: layers, toKey: next.key, toLayers: moved });
+    showOnPiece(next, moved);
+  }
+
+  function undoPieceSwitch() {
+    if (!pieceSwitch) return;
+    showOnPiece(resolveChoice(pieceSwitch.fromKey, byoCanvas), pieceSwitch.fromLayers);
+    setPieceSwitch(null);
+  }
+
+  /** Engraved layers decide the fit; empty text and uploads without artwork just move along. */
+  function previewFit() {
+    const boxes = proposeFit(
+      blank,
+      layers.map((layer) => layer.layout),
+      layers.map((layer) => !(layer.type === "text" && !layer.text.trim()) && !(layer.type === "upload" && !layer.artwork)),
+    );
+    setFitPreview({ base: layers, layers: boxes ? layers.map((layer, index) => ({ ...layer, layout: boxes[index] })) : null });
+  }
+
+  function applyFit() {
+    if (!fitPreview?.layers || fitPreview.base !== layers) return;
+    const fitted = fitPreview.layers;
+    setLayers(fitted);
+    setPieceSwitch((current) => (current ? { ...current, toLayers: fitted } : current));
+    setFitPreview(null);
   }
 
   function currentDraftSignature() {
@@ -422,6 +477,73 @@ export function DesignStudio({
     openTrayLine(line);
   }
 
+  /** Remove from the tray. The row being edited asks first (spec 6.1); others go at once with Undo. */
+  function requestRemove(line: TrayLine) {
+    if (line.id === activeTrayId) {
+      setRemovePrompt(line);
+      return;
+    }
+    removeLine(line);
+  }
+
+  /**
+   * Removing a row takes it out of the order. When the canvas is that row (being edited,
+   * or unchanged since it was added) the canvas is cleared too, so Review cannot add it
+   * back as a new line (QA-D3). Undo restores both for 5 s.
+   */
+  function removeLine(line: TrayLine) {
+    setRemovePrompt(null);
+    const result = removeTrayLine(tray, line.id);
+    if (!result.removed) return;
+    const wasActive = line.id === activeTrayId;
+    const clears = removeClearsCanvas({
+      lineId: line.id,
+      activeTrayId,
+      savedDraft: savedDraft.current,
+      canvasSignature: currentDraftSignature(),
+    });
+    setTrayUndo({
+      line: result.removed.line,
+      index: result.removed.index,
+      photo: trayPhotos.current.get(line.id),
+      wasActive,
+      baseline: wasActive ? editBaseline.current : null,
+      saved: savedDraft.current,
+      canvas: clears ? { choiceKey, layers, selectedId } : null,
+    });
+    trayPhotos.current.delete(line.id);
+    setTray(result.tray);
+    if (wasActive) {
+      editBaseline.current = null;
+      setActiveTrayId(null);
+    }
+    if (savedDraft.current?.lineId === line.id) savedDraft.current = null;
+    if (clears) {
+      setLayers([]);
+      setSelectedId(null);
+      setPieceSwitch(null);
+      setFitPreview(null);
+    }
+  }
+
+  /** Puts the removed row back where it was, and its design if the canvas is still empty. */
+  function undoTrayRemove() {
+    const removed = trayUndo;
+    if (!removed) return;
+    setTrayUndo(null);
+    setTray((current) => restoreTrayLine(current, { line: removed.line, index: removed.index }));
+    if (removed.photo) trayPhotos.current.set(removed.line.id, removed.photo);
+    if (!removed.canvas || layers.length > 0) return;
+    setChoiceKey(removed.canvas.choiceKey);
+    setLayers(removed.canvas.layers);
+    setSelectedId(removed.canvas.selectedId);
+    savedDraft.current = removed.saved;
+    if (removed.wasActive && !activeTrayId) {
+      setActiveTrayId(removed.line.id);
+      editBaseline.current = removed.baseline;
+    }
+  }
+
   function commitEngravable() {
     const width = clampMm(byoWidth, 100);
     const height = clampMm(byoHeight, 80);
@@ -429,12 +551,8 @@ export function DesignStudio({
     setByoHeight(String(height));
     if (choiceKey === BYO_KEY) {
       const nextBlank = byoBlank(width, height, surface.etch);
-      setLayers((current) =>
-        current.map((layer, index) => ({
-          ...layer,
-          layout: placeLayer(nextBlank, layer.type, index === 0 ? null : current[index - 1].layout),
-        })),
-      );
+      setLayers((current) => remapForPiece(blank, nextBlank, current));
+      setFitPreview(null);
     }
   }
 
@@ -580,6 +698,11 @@ export function DesignStudio({
   async function openReview() {
     const screenHas = hasContent(layers);
     if ((!screenHas && tray.length === 0) || saving) return;
+    if (reviewNeedsEmptyPrompt({ activeTrayId, hasContent: screenHas })) {
+      // Never drop the open row silently (QA-D1): Keep editing, or Discard and go on to Review.
+      setExitPrompt({ options: ["keep", "discard"], then: null, review: true });
+      return;
+    }
     if (!requireCustomerName()) return;
     if (choice.kind === "byo" && !byoDescription.trim() && (screenHas || activeTrayId)) {
       setError("Describe the item you are bringing in.");
@@ -793,10 +916,28 @@ export function DesignStudio({
   const escapeRef = useRef<() => void>(() => {});
   useEffect(() => {
     escapeRef.current = () => {
-      if (exitPrompt) setExitPrompt(null);
+      if (removePrompt) setRemovePrompt(null);
+      else if (exitPrompt) setExitPrompt(null);
       else requestEditExit("away", null);
     };
   });
+
+  // "Discard" on the empty-row prompt from Review restores the saved row, then Review runs.
+  const openReviewRef = useRef(openReview);
+  useEffect(() => {
+    openReviewRef.current = openReview;
+  });
+  useEffect(() => {
+    if (!reviewKick) return;
+    const timer = window.setTimeout(() => void openReviewRef.current(), 0);
+    return () => window.clearTimeout(timer);
+  }, [reviewKick]);
+
+  useEffect(() => {
+    if (!trayUndo) return;
+    const timer = window.setTimeout(() => setTrayUndo((current) => (current === trayUndo ? null : current)), TRAY_UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [trayUndo]);
 
   useEffect(() => {
     if (!activeTrayId) return;
@@ -841,8 +982,12 @@ export function DesignStudio({
           motifPreview={motifPreview}
           showGuides={guides}
           onSelect={setSelectedId}
-          onLayout={(id, layout) => setLayers((current) => moveLayer(current, id, layout))}
-          onRemove={deleteLayer}
+          onLayout={(id, layout) => {
+            if (!previewingFit) setLayers((current) => moveLayer(current, id, layout));
+          }}
+          onRemove={(id) => {
+            if (!previewingFit) deleteLayer(id);
+          }}
         />
         <div className="pointer-events-none absolute inset-x-1 top-0 z-10 flex items-start justify-between">
           {uploadActive ? (
@@ -1074,7 +1219,32 @@ export function DesignStudio({
         ))}
       </div>
 
-      {status === "outside" ? (
+      {previewingFit ? (
+        <div role="status" className="mt-3 rounded-xl border border-[#f2af48]/50 bg-[#f2af48]/10 px-3 py-2 text-sm text-[#eccd8c]">
+          <p>{SWITCH_COPY.previewing}</p>
+          <div className="mt-2 flex gap-2">
+            <button type="button" className="h-10 flex-1 rounded-lg bg-[#f2af48] text-xs font-semibold text-[#211912]" onClick={applyFit}>
+              {SWITCH_COPY.applyFit}
+            </button>
+            <button type="button" className="h-10 flex-1 rounded-lg border border-[#eccd8c]/40 text-xs font-semibold" onClick={() => setFitPreview(null)}>
+              {SWITCH_COPY.cancel}
+            </button>
+          </div>
+        </div>
+      ) : status === "outside" && pieceSwitch?.toKey === choice.key ? (
+        <div role="alert" className="mt-3 rounded-xl border border-[#f2af48]/50 bg-[#f2af48]/10 px-3 py-2 text-sm text-[#eccd8c]">
+          <p>{SWITCH_COPY.warning}</p>
+          {fitPreview?.base === layers && fitPreview.layers === null ? <p className="mt-1 text-[#f6efe4]">{SWITCH_COPY.cannotFit}</p> : null}
+          <div className="mt-2 flex gap-2">
+            <button type="button" className="h-10 flex-1 rounded-lg border border-[#f2af48] text-xs font-semibold text-[#f2af48]" onClick={previewFit}>
+              {SWITCH_COPY.previewFit}
+            </button>
+            <button type="button" className="h-10 flex-1 rounded-lg border border-[#eccd8c]/40 text-xs font-semibold" onClick={undoPieceSwitch}>
+              {SWITCH_COPY.undoSwitch}
+            </button>
+          </div>
+        </div>
+      ) : status === "outside" ? (
         <p role="alert" className="mt-3 rounded-xl border border-[#f2af48]/50 bg-[#f2af48]/10 px-3 py-2 text-sm text-[#eccd8c]">
           Outside the safe area. Move the design inside the dashed guide so the laser stays on the finished face.
         </p>
@@ -1365,12 +1535,7 @@ export function DesignStudio({
               <button
                 type="button"
                 className="text-xs text-[#eccd8c]"
-                onClick={() => {
-                  trayPhotos.current.delete(line.id);
-                  if (line.id === activeTrayId) editBaseline.current = null;
-                  setActiveTrayId((current) => (current === line.id ? null : current));
-                  setTray((current) => current.filter((item) => item.id !== line.id));
-                }}
+                onClick={() => requestRemove(line)}
               >
                 Remove
               </button>
@@ -1437,7 +1602,7 @@ export function DesignStudio({
       </div>
       </div>
 
-      <div className="sticky bottom-0 -mx-4 mt-5 flex items-center gap-3 border-t border-[#eccd8c]/20 bg-[#140e0a]/95 px-4 py-2 backdrop-blur lg:block lg:py-3">
+      <div className="sticky bottom-0 z-30 -mx-4 mt-5 flex items-center gap-3 border-t border-[#eccd8c]/20 bg-[#140e0a]/95 px-4 py-2 backdrop-blur lg:block lg:py-3">
         <p className="min-w-0 flex-1 text-sm font-medium text-[#f2af48]">{price}</p>
         <button
           type="button"
@@ -1463,6 +1628,49 @@ export function DesignStudio({
           >
             Undo
           </button>
+        </div>
+      ) : null}
+      {trayUndo ? (
+        <div role="status" className="fixed bottom-40 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#eccd8c]/30 bg-[#211912] px-4 py-2 text-sm">
+          <span>{trayUndo.line.name} removed - Undo</span>
+          <button type="button" className="font-semibold text-[#f2af48]" onClick={undoTrayRemove}>
+            Undo
+          </button>
+        </div>
+      ) : null}
+      {removePrompt ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="remove-prompt-title"
+            aria-describedby="remove-prompt-body"
+            className="w-full max-w-sm rounded-3xl border border-[#eccd8c]/25 bg-[#241b14] p-4"
+          >
+            <h2 id="remove-prompt-title" className="font-display text-2xl">
+              {REMOVE_ACTIVE_COPY.title}
+            </h2>
+            <p id="remove-prompt-body" className="mt-2 text-sm leading-6 text-[#eccd8c]">
+              {REMOVE_ACTIVE_COPY.body}
+            </p>
+            <div className="mt-4 space-y-2">
+              <button
+                type="button"
+                className="h-11 w-full rounded-xl border border-[#eccd8c]/40 text-sm font-semibold"
+                onClick={() => removeLine(removePrompt)}
+              >
+                {REMOVE_ACTIVE_COPY.confirm}
+              </button>
+              <button
+                type="button"
+                autoFocus
+                className="h-11 w-full rounded-xl border border-[#f2af48] text-sm font-semibold text-[#f2af48]"
+                onClick={() => setRemovePrompt(null)}
+              >
+                {REMOVE_ACTIVE_COPY.cancel}
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
       {exitPrompt ? (
@@ -1497,7 +1705,12 @@ export function DesignStudio({
                 type="button"
                 aria-describedby="exit-prompt-discard"
                 className="h-11 w-full rounded-xl border border-[#eccd8c]/40 text-sm font-semibold"
-                onClick={() => void finishEditExit("discard", exitPrompt.then)}
+                onClick={() => {
+                  const toReview = exitPrompt.review === true;
+                  void finishEditExit("discard", exitPrompt.then).then(() => {
+                    if (toReview) setReviewKick((value) => value + 1);
+                  });
+                }}
               >
                 Discard changes
               </button>

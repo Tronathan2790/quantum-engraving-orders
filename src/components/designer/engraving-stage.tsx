@@ -252,9 +252,11 @@ export const EngravingStage = forwardRef<
   const size = canonicalStageSize(blank);
 
   return (
-    // Phones: fill the fixed-height canvas box so the whole face fits (QA-M1). Desktop: keep the piece's aspect ratio.
+    // Phones: fill the fixed-height canvas box so the whole face fits (QA-M1). Desktop: keep the piece's
+    // aspect ratio, but never taller than the space above the sticky Review bar (QA-D2); the face then
+    // fits by height and is centred.
     <div
-      className="relative h-full w-full lg:h-auto lg:[aspect-ratio:var(--stage-aspect)]"
+      className="relative h-full w-full lg:h-auto lg:max-h-[calc(100dvh-13rem)] lg:[aspect-ratio:var(--stage-aspect)]"
       style={{ "--stage-aspect": `${size.width} / ${size.height}` } as CSSProperties}
     >
       <canvas
@@ -289,6 +291,35 @@ function layerGeometry(box: LayerBox, face: Face) {
   };
 }
 
+/** Font size and drawn width of a text layer: 78% of the box height, shrunk to fit 94% of its width. */
+function fitText(ctx: CanvasRenderingContext2D, shown: string, family: string, width: number, height: number) {
+  let size = Math.max(8, height * 0.78);
+  ctx.font = `500 ${size}px ${family}`;
+  const measured = ctx.measureText(shown).width;
+  if (measured > width * 0.94) {
+    size *= (width * 0.94) / Math.max(measured, 1);
+    ctx.font = `500 ${size}px ${family}`;
+    return { size, width: width * 0.94 };
+  }
+  return { size, width: measured };
+}
+
+let measureContext: CanvasRenderingContext2D | null = null;
+
+/**
+ * The frame the customer grabs. A text box can be much wider than its words, so the
+ * frame and handles hug the drawn text instead (QA-H1). The layout box is unchanged.
+ */
+function frameGeometry(layer: StageLayer, face: Face) {
+  const geom = layerGeometry(layer.box, face);
+  if (layer.kind !== "text" || typeof document === "undefined") return geom;
+  measureContext ??= document.createElement("canvas").getContext("2d");
+  if (!measureContext) return geom;
+  const shown = layer.text.trim() || "Your text";
+  const { width } = fitText(measureContext, shown, layer.fontFamily || "serif", geom.w, geom.h);
+  return { ...geom, w: Math.min(geom.w, Math.max(width + 12, 24)) };
+}
+
 function clampBox(box: LayerBox, blank: Blank): LayerBox {
   const widthMm = clamp(box.widthMm, 4, blank.faceWidthMm);
   const heightMm = clamp(box.heightMm, 3, blank.faceHeightMm);
@@ -314,12 +345,12 @@ function hitTest(
 ): { id: string; handle: "move" | "resize" | "rotate" | "remove" } | null {
   const selected = layers.find((layer) => layer.id === selectedId);
   if (selected) {
-    const handle = hitHandles(point, layerGeometry(selected.box, face));
+    const handle = hitHandles(point, frameGeometry(selected, face));
     if (handle) return { id: selected.id, handle };
   }
   for (let index = layers.length - 1; index >= 0; index -= 1) {
     const layer = layers[index];
-    if (insideLayer(point, layerGeometry(layer.box, face))) return { id: layer.id, handle: "move" };
+    if (insideLayer(point, frameGeometry(layer, face))) return { id: layer.id, handle: "move" };
   }
   return null;
 }
@@ -412,14 +443,14 @@ function drawStage(
     drawGuide(ctx, face, input.blank);
     for (const layer of input.layers) {
       if (layer.id === input.selectedId) continue;
-      drawFaintOutline(ctx, layerGeometry(layer.box, face));
+      drawFaintOutline(ctx, frameGeometry(layer, face));
     }
   }
   ctx.restore();
 
   if (mode === "edit") {
     const selected = input.layers.find((layer) => layer.id === input.selectedId);
-    if (selected) drawSelection(ctx, layerGeometry(selected.box, face));
+    if (selected) drawSelection(ctx, frameGeometry(selected, face));
   }
 }
 
@@ -444,18 +475,12 @@ function drawEngravedText(
   if (!shown) return;
   const width = layer.box.widthMm * face.scale;
   const height = layer.box.heightMm * face.scale;
-  let size = Math.max(8, height * 0.78);
   const family = layer.fontFamily || "serif";
   const etch = input.baseImage && input.blank.etch === "char-wood" ? "#2a1810" : ETCH[input.blank.etch];
   ctx.fillStyle = content ? etch : "rgba(243,226,196,0.45)";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = `500 ${size}px ${family}`;
-  const measured = ctx.measureText(shown);
-  if (measured.width > width * 0.94) {
-    size *= (width * 0.94) / Math.max(measured.width, 1);
-    ctx.font = `500 ${size}px ${family}`;
-  }
+  fitText(ctx, shown, family, width, height);
   ctx.fillText(shown, 0, 0);
 }
 
@@ -550,6 +575,8 @@ function drawSelection(ctx: CanvasRenderingContext2D, geom: ReturnType<typeof la
 
 function roundedRect(ctx: CanvasRenderingContext2D, geom: ReturnType<typeof layerGeometry>, w: number, h: number) {
   ctx.save();
+  // Start a new path: the face clip and earlier outlines are still on the current path.
+  ctx.beginPath();
   ctx.translate(geom.cx, geom.cy);
   ctx.rotate(geom.rot);
   ctx.rect(-w / 2, -h / 2, w, h);

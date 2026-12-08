@@ -10,7 +10,12 @@ import {
   editTrayLine,
   orderButtonLabel,
   planEditExit,
+  removeClearsCanvas,
+  removeTrayLine,
+  restoreTrayLine,
+  reviewNeedsEmptyPrompt,
   saveCurrentItem,
+  TRAY_UNDO_MS,
   stopEditing,
   type TraySession,
 } from "@/lib/order-review";
@@ -315,5 +320,55 @@ describe("QA report residual: edit a tray line, then switch product (already fix
       ["line_2", "Ben", "QE-TC"],
     ]);
     expect(lines.some((line) => line.payload.text === "Anna")).toBe(false);
+  });
+});
+
+describe("QA-D1: an emptied open row is never dropped from Review", () => {
+  const empty = { name: "Round Board", total: "$29.00 AUD", summary: "", previewPng: "blank", payload: { text: "" }, hasContent: false };
+
+  it("Review asks Keep editing / Discard only when the open row is empty", () => {
+    expect(reviewNeedsEmptyPrompt({ activeTrayId: "line_1", hasContent: false })).toBe(true);
+    expect(reviewNeedsEmptyPrompt({ activeTrayId: "line_1", hasContent: true })).toBe(false);
+    expect(reviewNeedsEmptyPrompt({ activeTrayId: null, hasContent: false })).toBe(false);
+    expect(planEditExit({ via: "away", hasContent: false, unsaved: true })).toEqual({ kind: "ask", options: ["keep", "discard"] });
+  });
+
+  it("the saved line stays in Review with its last saved design and price", () => {
+    const lines = collectOrderLines({ tray: [anna], activeTrayId: "line_1", draft: empty });
+    expect(lines.map((line) => [line.id, line.payload.text, line.total, line.previewPng])).toEqual([
+      ["line_1", "Anna", "$29.00 AUD", anna.previewPng],
+    ]);
+  });
+});
+
+describe("QA-D3: Remove takes the row out of the order, with Undo", () => {
+  const rows = [{ id: "line_1" }, { id: "line_2" }, { id: "line_3" }];
+
+  it("removes the row and Undo puts it back in the same place, once", () => {
+    const { tray, removed } = removeTrayLine(rows, "line_2");
+    expect(tray.map((row) => row.id)).toEqual(["line_1", "line_3"]);
+    expect(removed).toEqual({ line: rows[1], index: 1 });
+    const back = restoreTrayLine(tray, removed!);
+    expect(back.map((row) => row.id)).toEqual(["line_1", "line_2", "line_3"]);
+    expect(restoreTrayLine(back, removed!)).toBe(back);
+    expect(removeTrayLine(rows, "missing")).toEqual({ tray: rows, removed: null });
+    expect(TRAY_UNDO_MS).toBe(5000);
+  });
+
+  it("clears the canvas only when the canvas is that row", () => {
+    const saved = { lineId: "line_1", signature: "anna" };
+    // Open for editing: always cleared (after the confirm).
+    expect(removeClearsCanvas({ lineId: "line_1", activeTrayId: "line_1", savedDraft: null, canvasSignature: "x" })).toBe(true);
+    // Just added and unchanged: cleared, so Review cannot add it back as a new line.
+    expect(removeClearsCanvas({ lineId: "line_1", activeTrayId: null, savedDraft: saved, canvasSignature: "anna" })).toBe(true);
+    // Changed since, another row open, or another row's design: left alone.
+    expect(removeClearsCanvas({ lineId: "line_1", activeTrayId: null, savedDraft: saved, canvasSignature: "annie" })).toBe(false);
+    expect(removeClearsCanvas({ lineId: "line_1", activeTrayId: "line_2", savedDraft: saved, canvasSignature: "anna" })).toBe(false);
+    expect(removeClearsCanvas({ lineId: "line_2", activeTrayId: null, savedDraft: saved, canvasSignature: "anna" })).toBe(false);
+  });
+
+  it("after Remove, Review has nothing to send from that row", () => {
+    const { tray } = removeTrayLine([anna], "line_1");
+    expect(collectOrderLines({ tray, activeTrayId: null, draft: null })).toEqual([]);
   });
 });

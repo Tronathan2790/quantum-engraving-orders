@@ -10,6 +10,8 @@ export type Blank = {
   safeWidthMm: number;
   safeHeightMm: number;
   etch: EtchMode;
+  /** A round face: layers must also fit inside the face circle (designer-v2 spec). */
+  shape?: "round";
 };
 
 /** Launch blanks. priceCents null means the job is quoted after review. */
@@ -90,6 +92,7 @@ export const BLANKS: readonly Blank[] = [
     safeWidthMm: 140,
     safeHeightMm: 140,
     etch: "char-wood",
+    shape: "round",
   },
   {
     sku: "QE-MDF3-P",

@@ -76,6 +76,7 @@ const SLATE_BLANK: Blank = {
   safeWidthMm: 70,
   safeHeightMm: 70,
   etch: "char-wood",
+  shape: "round",
 };
 
 const PET_BLANK: Blank = {

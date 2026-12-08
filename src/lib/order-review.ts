@@ -148,7 +148,9 @@ export function collectOrderLines(input: {
   const tray = input.tray.map((line) => ({ ...line, payload: { ...line.payload } }));
   const draft = input.draft;
   if (input.activeTrayId && draft) {
-    if (!draft.hasContent) return tray.filter((line) => line.id !== input.activeTrayId);
+    // An emptied open row is never dropped: Review keeps the last saved version (QA-D1).
+    // The studio asks Keep editing / Discard before it gets here.
+    if (!draft.hasContent) return tray;
     const next: ReviewTrayLine = {
       id: input.activeTrayId,
       name: draft.name,
@@ -237,4 +239,59 @@ export function editExitCopy(options: EditExitChoice[]): { title: string; body: 
     body: "There is no text or motif on it, so it can't be saved.",
     discardNote: DISCARD_RESTORES_NOTE,
   };
+}
+
+/**
+ * Review with the open row emptied asks Keep editing / Discard first (Jason's empty-edit
+ * rule, QA-D1). Discard restores the saved row and then continues to Review.
+ */
+export function reviewNeedsEmptyPrompt(input: { activeTrayId: string | null; hasContent: boolean }): boolean {
+  return Boolean(input.activeTrayId) && !input.hasContent;
+}
+
+/** Confirmation before removing the row being edited (designer-v2 spec 6.1). */
+export const REMOVE_ACTIVE_COPY = {
+  title: "Remove this item?",
+  body: "Its design and any unsaved changes on the canvas will be cleared.",
+  confirm: "Remove item",
+  cancel: "Cancel",
+} as const;
+
+/** How long the tray Undo stays up after Remove. */
+export const TRAY_UNDO_MS = 5000;
+
+export type RemovedTrayLine<T> = { line: T; index: number };
+
+/** Remove takes the row out of the order. Returns where it was, for Undo. */
+export function removeTrayLine<T extends { id: string }>(
+  tray: T[],
+  id: string,
+): { tray: T[]; removed: RemovedTrayLine<T> | null } {
+  const index = tray.findIndex((line) => line.id === id);
+  if (index < 0) return { tray, removed: null };
+  return { tray: tray.filter((line) => line.id !== id), removed: { line: tray[index], index } };
+}
+
+/** Undo puts the row back in its old place, once. */
+export function restoreTrayLine<T extends { id: string }>(tray: T[], removed: RemovedTrayLine<T>): T[] {
+  if (tray.some((line) => line.id === removed.line.id)) return tray;
+  const next = [...tray];
+  next.splice(Math.min(Math.max(0, removed.index), next.length), 0, removed.line);
+  return next;
+}
+
+/**
+ * Remove clears the canvas when the canvas is that row: the row is open for editing, or
+ * the canvas is still exactly what was saved to it (so Review would add it back, QA-D3).
+ * A different design on the canvas is left alone.
+ */
+export function removeClearsCanvas(input: {
+  lineId: string;
+  activeTrayId: string | null;
+  savedDraft: { lineId: string; signature: string } | null;
+  canvasSignature: string;
+}): boolean {
+  if (input.activeTrayId === input.lineId) return true;
+  if (input.activeTrayId) return false;
+  return input.savedDraft?.lineId === input.lineId && input.savedDraft.signature === input.canvasSignature;
 }
