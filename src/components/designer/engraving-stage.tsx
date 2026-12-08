@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, type PointerEvent } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, type CSSProperties, type PointerEvent } from "react";
 
 import type { Blank, EtchMode } from "@/lib/catalog";
 import { monogramLetter } from "@/lib/catalog";
@@ -252,7 +252,11 @@ export const EngravingStage = forwardRef<
   const size = canonicalStageSize(blank);
 
   return (
-    <div className="relative w-full" style={{ aspectRatio: `${size.width} / ${size.height}` }}>
+    // Phones: fill the fixed-height canvas box so the whole face fits (QA-M1). Desktop: keep the piece's aspect ratio.
+    <div
+      className="relative h-full w-full lg:h-auto lg:[aspect-ratio:var(--stage-aspect)]"
+      style={{ "--stage-aspect": `${size.width} / ${size.height}` } as CSSProperties}
+    >
       <canvas
         ref={canvasRef}
         aria-label="Engraving preview. Drag a layer to move it. Use the corner handle to resize and the top handle to rotate."

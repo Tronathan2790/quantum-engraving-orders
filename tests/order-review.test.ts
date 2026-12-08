@@ -6,6 +6,7 @@ import {
   collectOrderLines,
   discardTrayEdit,
   draftSignature,
+  editExitCopy,
   editTrayLine,
   orderButtonLabel,
   planEditExit,
@@ -276,6 +277,23 @@ describe("prompt on exit (Jason, 8 Dec)", () => {
     expect(switched.tray[0].name).toBe("Round Board");
     const restored = discardTrayEdit(switched.tray, before);
     expect(restored).toEqual([before, ben]);
+  });
+});
+
+describe("Discard wording and behaviour (QE Design Lead, 8 Dec)", () => {
+  it("both prompts say plainly that Discard restores the last saved design", () => {
+    for (const options of [["save", "discard", "keep"], ["keep", "discard"]] as const) {
+      expect(editExitCopy([...options]).discardNote).toBe("Discard changes? Your last saved design will be restored.");
+    }
+    expect(editExitCopy(["save", "discard", "keep"]).title).toBe("Save changes to this item?");
+    expect(editExitCopy(["keep", "discard"]).title).toBe("This item is empty");
+  });
+
+  it("Discard on an emptied canvas keeps the tray row exactly as last saved", () => {
+    const saved = { id: "line_1", name: "Round Board", total: "$29.00 AUD", line: { text: "Anna" } };
+    const emptied = { ...saved, line: { text: "" } };
+    expect(planEditExit({ via: "away", hasContent: false, unsaved: true }).kind).toBe("ask");
+    expect(discardTrayEdit([emptied], saved)).toEqual([saved]);
   });
 });
 

@@ -215,3 +215,26 @@ export function planEditExit(input: { via: EditExitVia; hasContent: boolean; uns
 export function discardTrayEdit<T extends { id: string }>(tray: T[], before: T): T[] {
   return tray.map((line) => (line.id === before.id ? before : line));
 }
+
+/** The line under Discard. QE Design Lead, 8 Dec 2026: Discard always restores the last saved version. */
+export const DISCARD_RESTORES_NOTE = "Discard changes? Your last saved design will be restored.";
+
+/**
+ * Words for the leave-edit prompt. Discard restores the last saved design and keeps
+ * the tray row as it was, even when the canvas was emptied. After tapping another row,
+ * Discard opens that row; Keep editing stays on this one.
+ */
+export function editExitCopy(options: EditExitChoice[]): { title: string; body: string; discardNote: string } {
+  if (options.includes("save")) {
+    return {
+      title: "Save changes to this item?",
+      body: "You changed this item since it was added to your order.",
+      discardNote: DISCARD_RESTORES_NOTE,
+    };
+  }
+  return {
+    title: "This item is empty",
+    body: "There is no text or motif on it, so it can't be saved.",
+    discardNote: DISCARD_RESTORES_NOTE,
+  };
+}

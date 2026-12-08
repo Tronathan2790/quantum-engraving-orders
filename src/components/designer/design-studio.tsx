@@ -19,6 +19,7 @@ import {
   applyPieceToTray,
   collectOrderLines,
   discardTrayEdit,
+  editExitCopy,
   draftSignature,
   planEditExit,
   type EditExitChoice,
@@ -861,8 +862,8 @@ export function DesignStudio({
           ) : (
             <span />
           )}
-          <button type="button" onClick={() => setGuides((value) => !value)} className={`${chip(guides)} pointer-events-auto mt-1.5`}>
-            {guides ? "Safe guides" : "Guides off"}
+          <button type="button" onClick={() => setGuides((value) => !value)} className="pointer-events-auto flex h-11 items-center lg:mt-1.5 lg:h-8">
+            <span className={`${chip(guides)} inline-flex items-center`}>{guides ? "Safe guides" : "Guides off"}</span>
           </button>
         </div>
         </div>
@@ -879,7 +880,7 @@ export function DesignStudio({
         </p>
       ) : null}
       <p className="mt-2 hidden text-xs leading-5 text-[#eccd8c] lg:block">{framingLine(limits)}</p>
-      <div className="mt-2 flex gap-2 overflow-x-auto lg:flex-wrap" aria-label="Layers">
+      <div className="mt-2 flex gap-2 overflow-x-auto [scrollbar-width:none] lg:flex-wrap [&::-webkit-scrollbar]:hidden" aria-label="Layers">
         {layers.map((layer) => {
           const badge = badgeFor(layer, layers, limits);
           const active = layer.id === selectedId;
@@ -1114,7 +1115,7 @@ export function DesignStudio({
                     type="button"
                     onClick={() => selectedLayer?.type === "text" && setLayers((current) => updateLayer(current, selectedLayer.id, { fontId: font.id }))}
                     style={{ fontFamily: CANVAS_FONT_FAMILY[font.id] }}
-                    className={`rounded-xl border px-3 py-2 text-left text-base ${
+                    className={`min-h-11 rounded-xl border px-3 py-2 text-left text-base ${
                       fontId === font.id ? "border-[#f2af48] bg-[#f2af48]/15" : "border-[#eccd8c]/20 bg-[#211912]"
                     }`}
                   >
@@ -1222,7 +1223,7 @@ export function DesignStudio({
           <p className="mt-2 text-xs text-[#eccd8c]">A custom logo is its own layer. It is not one of the included motifs.</p>
         )}
         {selectedLayer ? (
-          <button type="button" className="mt-3 text-sm text-[#eccd8c] underline" onClick={() => deleteLayer(selectedLayer.id)}>
+          <button type="button" className="mt-1 inline-flex min-h-11 items-center text-sm text-[#eccd8c] underline" onClick={() => deleteLayer(selectedLayer.id)}>
             Remove this layer
           </button>
         ) : null}
@@ -1269,12 +1270,12 @@ export function DesignStudio({
       </p>
       <div className="mt-3 max-w-[11rem]">
           <p className="text-sm font-medium">Quantity</p>
-          <div className="mt-1.5 flex h-11 items-center justify-between rounded-xl border border-[#eccd8c]/25 bg-[#211912] px-2">
-            <button type="button" className="h-8 w-8 rounded-lg text-lg" aria-label="Decrease quantity" onClick={() => setQuantity((value) => Math.max(1, value - 1))}>
+          <div className="mt-1.5 flex items-center justify-between rounded-xl border border-[#eccd8c]/25 bg-[#211912] px-0.5">
+            <button type="button" className="h-11 w-11 rounded-lg text-lg" aria-label="Decrease quantity" onClick={() => setQuantity((value) => Math.max(1, value - 1))}>
               -
             </button>
             <span className="font-semibold tabular-nums">{quantity}</span>
-            <button type="button" className="h-8 w-8 rounded-lg text-lg" aria-label="Increase quantity" onClick={() => setQuantity((value) => Math.min(24, value + 1))}>
+            <button type="button" className="h-11 w-11 rounded-lg text-lg" aria-label="Increase quantity" onClick={() => setQuantity((value) => Math.min(24, value + 1))}>
               +
             </button>
           </div>
@@ -1436,13 +1437,13 @@ export function DesignStudio({
       </div>
       </div>
 
-      <div className="sticky bottom-0 -mx-4 mt-5 border-t border-[#eccd8c]/20 bg-[#140e0a]/95 px-4 py-3 backdrop-blur">
-        <p className="text-sm font-medium text-[#f2af48]">{price}</p>
+      <div className="sticky bottom-0 -mx-4 mt-5 flex items-center gap-3 border-t border-[#eccd8c]/20 bg-[#140e0a]/95 px-4 py-2 backdrop-blur lg:block lg:py-3">
+        <p className="min-w-0 flex-1 text-sm font-medium text-[#f2af48]">{price}</p>
         <button
           type="button"
           disabled={(tray.length === 0 && !canSubmit) || saving}
           onClick={() => void openReview()}
-          className="mt-2 h-12 w-full rounded-xl bg-[#f2af48] text-base font-semibold text-[#211912] disabled:opacity-50"
+          className="h-12 shrink-0 rounded-xl bg-[#f2af48] px-5 text-base font-semibold text-[#211912] disabled:opacity-50 lg:mt-2 lg:w-full"
         >
           {saving ? "Preparing..." : "Review and Send"}
         </button>
@@ -1470,16 +1471,17 @@ export function DesignStudio({
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="exit-prompt-title"
-            aria-describedby="exit-prompt-body"
+            aria-describedby="exit-prompt-body exit-prompt-discard"
             className="w-full max-w-sm rounded-3xl border border-[#eccd8c]/25 bg-[#241b14] p-4"
           >
             <h2 id="exit-prompt-title" className="font-display text-2xl">
-              {exitPrompt.options.includes("save") ? "Save changes to this item?" : "This item is empty"}
+              {editExitCopy(exitPrompt.options).title}
             </h2>
             <p id="exit-prompt-body" className="mt-2 text-sm leading-6 text-[#eccd8c]">
-              {exitPrompt.options.includes("save")
-                ? "You changed this item since it was added to your order."
-                : "There is no text or motif on it, so it can't be saved. Discard keeps the version already in your order."}
+              {editExitCopy(exitPrompt.options).body}
+            </p>
+            <p id="exit-prompt-discard" className="mt-2 text-sm leading-6 text-[#f6efe4]">
+              {editExitCopy(exitPrompt.options).discardNote}
             </p>
             <div className="mt-4 space-y-2">
               {exitPrompt.options.includes("save") ? (
@@ -1493,6 +1495,7 @@ export function DesignStudio({
               ) : null}
               <button
                 type="button"
+                aria-describedby="exit-prompt-discard"
                 className="h-11 w-full rounded-xl border border-[#eccd8c]/40 text-sm font-semibold"
                 onClick={() => void finishEditExit("discard", exitPrompt.then)}
               >
