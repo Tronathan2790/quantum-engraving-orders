@@ -142,6 +142,8 @@ export function collectOrderLines(input: {
   tray: ReviewTrayLine[];
   activeTrayId: string | null;
   draft: ReviewDraft | null;
+  /** True when the unlinked canvas is unchanged since it was saved to the tray (Add, Update or Done editing). */
+  draftAlreadySaved?: boolean;
 }): ReviewTrayLine[] {
   const tray = input.tray.map((line) => ({ ...line, payload: { ...line.payload } }));
   const draft = input.draft;
@@ -160,7 +162,7 @@ export function collectOrderLines(input: {
     else tray.push(next);
     return tray;
   }
-  if (draft?.hasContent) {
+  if (draft?.hasContent && !input.draftAlreadySaved) {
     tray.push({
       id: "draft",
       name: draft.name,
@@ -171,4 +173,18 @@ export function collectOrderLines(input: {
     });
   }
   return tray;
+}
+
+/**
+ * Identifies what is on the canvas, so Review can tell a design that is already
+ * in the tray from a new one. The proof image is left out because it is re-rendered.
+ */
+export function draftSignature(input: {
+  pieceKey: string;
+  layers: unknown;
+  quantity: number;
+  giftWrap: boolean;
+  byo?: unknown;
+}): string {
+  return JSON.stringify([input.pieceKey, input.quantity, input.giftWrap, input.byo ?? null, input.layers]);
 }

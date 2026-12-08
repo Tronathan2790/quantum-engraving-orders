@@ -4,6 +4,7 @@ import {
   applyPieceToTray,
   changePiece,
   collectOrderLines,
+  draftSignature,
   editTrayLine,
   orderButtonLabel,
   saveCurrentItem,
@@ -167,5 +168,76 @@ describe("review lines", () => {
       },
     });
     expect(review.map((line) => line.payload.text)).toEqual(["Annie", "Ben", "Next"]);
+  });
+});
+
+describe("leaving edit mode and re-reviewing a saved canvas", () => {
+  const annaLayers = [{ kind: "text", text: "Anna" }];
+  const canvas = (text: string, overrides: Partial<Parameters<typeof draftSignature>[0]> = {}) =>
+    draftSignature({ pieceKey: "round-board", layers: [{ kind: "text", text }], quantity: 1, giftWrap: false, ...overrides });
+  const draftOf = (text: string) => ({
+    name: "Round Board",
+    total: "$29.00 AUD",
+    summary: "1 text",
+    previewPng: `data:image/png;base64,${text}`,
+    payload: { text },
+    hasContent: true,
+  });
+
+  it("Add to order then Review lists the item once", () => {
+    const saved = canvas("Anna");
+    const lines = collectOrderLines({
+      tray: [anna],
+      activeTrayId: null,
+      draft: draftOf("Anna"),
+      draftAlreadySaved: saved === canvas("Anna"),
+    });
+    expect(lines.map((line) => line.payload.text)).toEqual(["Anna"]);
+  });
+
+  it("a canvas changed after Add to order is still submitted as a new line", () => {
+    const saved = canvas("Anna");
+    const lines = collectOrderLines({
+      tray: [anna],
+      activeTrayId: null,
+      draft: draftOf("Ben"),
+      draftAlreadySaved: saved === canvas("Ben"),
+    });
+    expect(lines.map((line) => line.payload.text)).toEqual(["Anna", "Ben"]);
+  });
+
+  it("Done editing keeps the edit in its row and Review shows it once", () => {
+    // Done editing / Esc / tapping the open row writes the canvas into the row, then unlinks it.
+    const edited = { ...anna, payload: { text: "Annie", previewPng: "data:image/png;base64,Annie" } };
+    const lines = collectOrderLines({
+      tray: [edited],
+      activeTrayId: null,
+      draft: draftOf("Annie"),
+      draftAlreadySaved: canvas("Annie") === canvas("Annie"),
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ id: "line_1", payload: { text: "Annie" } });
+  });
+
+  it("the saved-canvas flag never hides the line being edited", () => {
+    const lines = collectOrderLines({
+      tray: [anna],
+      activeTrayId: "line_1",
+      draft: draftOf("Annie"),
+      draftAlreadySaved: true,
+    });
+    expect(lines.map((line) => line.payload.text)).toEqual(["Annie"]);
+  });
+
+  it("the canvas signature is stable and changes with text, piece, quantity, gift wrap or BYO details", () => {
+    const base = draftSignature({ pieceKey: "round-board", layers: annaLayers, quantity: 1, giftWrap: false });
+    expect(canvas("Anna")).toBe(base);
+    expect(canvas("Annie")).not.toBe(base);
+    expect(canvas("Anna", { pieceKey: "slate-heart" })).not.toBe(base);
+    expect(canvas("Anna", { quantity: 2 })).not.toBe(base);
+    expect(canvas("Anna", { giftWrap: true })).not.toBe(base);
+    expect(canvas("Anna", { byo: { description: "Oak box" } })).not.toBe(
+      canvas("Anna", { byo: { description: "Pine box" } }),
+    );
   });
 });

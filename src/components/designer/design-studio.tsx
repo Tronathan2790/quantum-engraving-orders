@@ -15,7 +15,7 @@ import {
   orderBodyTooLarge,
 } from "@/lib/artwork-payload";
 import { serializeDesignLine } from "@/lib/design-payload";
-import { applyPieceToTray, collectOrderLines, type ReviewTrayLine } from "@/lib/order-review";
+import { applyPieceToTray, collectOrderLines, draftSignature, type ReviewTrayLine } from "@/lib/order-review";
 import { pricingConfig, type PricingConfig } from "@/lib/pricing-config";
 import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import {
@@ -166,6 +166,8 @@ export function DesignStudio({
   const trayPhotos = useRef(new Map<string, HTMLImageElement>());
   const seenBlankKey = useRef<string | null>(null);
   const traySerial = useRef(0);
+  /** Signature of the canvas when it was last written to the tray; Review skips an unchanged canvas. */
+  const savedDraft = useRef<{ lineId: string; signature: string } | null>(null);
   const photoRequest = useRef(0);
   const motifRequest = useRef(0);
 
@@ -292,13 +294,50 @@ export function DesignStudio({
     applyChoice(key);
   }
 
-  function stopEditingLine() {
+  function currentDraftSignature() {
+    return draftSignature({
+      pieceKey: choice.key,
+      layers,
+      quantity,
+      giftWrap,
+      byo:
+        choice.kind === "byo"
+          ? { description: byoDescription.trim(), material: surface.id, width: byoWidthMm, height: byoHeightMm }
+          : null,
+    });
+  }
+
+  /** Done editing, Esc, or tapping the open row: keep the edit in that row, then unlink the canvas. */
+  async function stopEditingLine() {
+    const activeId = activeTrayId;
+    if (!activeId) return;
+    if (!hasContent(layers)) {
+      // An emptied canvas is not saved over the row; the row keeps its last saved design.
+      setActiveTrayId(null);
+      return;
+    }
+    const preview = await stageRef.current?.exportPng();
+    setTray((current) =>
+      current.map((item) =>
+        item.id === activeId
+          ? {
+              ...item,
+              name: choice.name,
+              total: price,
+              choiceKey: choice.key,
+              studioLayers: layers,
+              line: payload(preview ?? String(item.line.previewPng ?? "")),
+            }
+          : item,
+      ),
+    );
+    savedDraft.current = { lineId: activeId, signature: currentDraftSignature() };
     setActiveTrayId(null);
   }
 
   async function showTrayLine(line: TrayLine) {
     if (line.id === activeTrayId) {
-      stopEditingLine();
+      await stopEditingLine();
       return;
     }
     if (activeTrayId) {
@@ -523,6 +562,12 @@ export function DesignStudio({
         })),
         activeTrayId,
         draft,
+        // The canvas is still the design saved to a tray line that has not been removed.
+        draftAlreadySaved:
+          !activeTrayId &&
+          savedDraft.current !== null &&
+          tray.some((line) => line.id === savedDraft.current?.lineId) &&
+          savedDraft.current.signature === currentDraftSignature(),
       });
       if (!collected.length) {
         setError("Add some text or a motif first.");
@@ -694,12 +739,18 @@ export function DesignStudio({
     };
   }, [selectionKey, catalogKey, stagePhoto, blankRetry]);
 
+  // Esc listens outside React, so it reads the latest stopEditingLine through a ref.
+  const stopEditingRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    stopEditingRef.current = stopEditingLine;
+  });
+
   useEffect(() => {
     if (!activeTrayId) return;
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      setActiveTrayId(null);
+      void stopEditingRef.current();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1271,7 +1322,7 @@ export function DesignStudio({
               </button>
               </div>
               {line.id === activeTrayId ? (
-                <button type="button" className="mt-2 h-10 w-full rounded-lg border border-[#f2af48] text-xs font-semibold text-[#f2af48]" onClick={stopEditingLine}>
+                <button type="button" className="mt-2 h-10 w-full rounded-lg border border-[#f2af48] text-xs font-semibold text-[#f2af48]" onClick={() => void stopEditingLine()}>
                   Done editing / Start another item
                 </button>
               ) : null}
@@ -1308,6 +1359,7 @@ export function DesignStudio({
                       : line,
                   ),
                 );
+                savedDraft.current = { lineId: activeId, signature: currentDraftSignature() };
                 setActiveTrayId(null);
                 return;
               }
@@ -1319,6 +1371,7 @@ export function DesignStudio({
                 ...current,
                 { id, name: choice.name, total: price, choiceKey: choice.key, motifView, studioLayers: layers, line: payload(preview) },
               ]);
+              savedDraft.current = { lineId: id, signature: currentDraftSignature() };
               setActiveTrayId(null);
             })();
           }}
