@@ -21,6 +21,14 @@ export type CatalogSet = {
   canvasSku: string;
   note: string;
   pickup: string | null;
+  /**
+   * The single items this set is made of. With PUBLISH_BUNDLE_DEALS on, sets are not
+   * picked in the designer: when a cart holds these items with the same design, the
+   * set's approved price is applied automatically (src/lib/quantity-deals.ts).
+   */
+  dealItems: Array<{ sku: string; qty: number }>;
+  /** False keeps the set out of automatic deals: mixed sets (3-board family) and slate (market-capped). */
+  autoDeal: boolean;
 };
 
 export type CatalogBundle = {
@@ -37,6 +45,11 @@ export type CatalogBundle = {
   canvasSku: string;
   note: string;
   contents: BundleDetails["contents"];
+  /**
+   * Retired when PUBLISH_BUNDLE_DEALS is on (mixed products never get a deal). Kept so
+   * old links and orders still resolve; with the switch off the bundle sells as before.
+   */
+  retired?: boolean;
 };
 
 export type PublishFlags = {
@@ -44,6 +57,12 @@ export type PublishFlags = {
   tumbler: boolean;
   slate: boolean;
   pet: boolean;
+  /**
+   * PUBLISH_BUNDLE_DEALS. On: the picker lists single items only, old set and bundle
+   * links open single items, and the cart applies same-item deals. Off (default): sets
+   * and bundles are offered and priced exactly as before.
+   */
+  deals?: boolean;
 };
 
 export const BYO_KEY = "byo";
@@ -100,6 +119,7 @@ export function publishFlagsFromEnv(env: Record<string, string | undefined> = pr
     tumbler: envFlag(env, "PUBLISH_TUMBLER"),
     slate: envFlag(env, "PUBLISH_SLATE_SETS"),
     pet: envFlag(env, "PUBLISH_PET_KIT"),
+    deals: envFlag(env, "PUBLISH_BUNDLE_DEALS"),
   };
 }
 
@@ -271,20 +291,49 @@ export function choiceForByo(blank: Blank): DesignerChoice {
   };
 }
 
+/**
+ * Designer picker. With bundle deals on: single items and Your Own Item only, and a
+ * same-item quantity in the cart gets the pack price automatically. With them off
+ * (default): published sets and bundles are listed as before.
+ */
 export function designerChoices(flags: PublishFlags, byo: Blank): DesignerChoice[] {
   const choices: DesignerChoice[] = BLANKS.filter((blank) => isChoicePublished(blank.sku, flags)).map(choiceForBlank);
-  for (const set of CATALOG_SETS) {
-    if (!isChoicePublished(set.sku, flags)) continue;
-    const choice = choiceForSet(set);
-    if (choice) choices.push(choice);
-  }
-  for (const bundle of CATALOG_BUNDLES) {
-    if (!isChoicePublished(bundle.id, flags)) continue;
-    const choice = choiceForBundle(bundle);
-    if (choice) choices.push(choice);
+  if (!flags.deals) {
+    for (const set of CATALOG_SETS) {
+      if (!isChoicePublished(set.sku, flags)) continue;
+      const choice = choiceForSet(set);
+      if (choice) choices.push(choice);
+    }
+    for (const bundle of CATALOG_BUNDLES) {
+      if (!isChoicePublished(bundle.id, flags)) continue;
+      const choice = choiceForBundle(bundle);
+      if (choice) choices.push(choice);
+    }
   }
   choices.push(choiceForByo(byo));
   return choices;
+}
+
+/**
+ * Maps a retired set or bundle key from an old link to the single item it is made of,
+ * with the matching quantity (QE-WG-4 x1 becomes QE-WG-1 x4), so the cart deal gives
+ * the same approved price. A mixed set (the 3-board family set) opens its first board, with no deal.
+ * Single items and unknown keys pass through unchanged.
+ */
+export function singleItemSelection(key: string, quantity: number): { key: string; quantity: number } {
+  const set = setBySku(key) ?? setById(key);
+  if (set) {
+    const sameType = set.dealItems.length === 1 ? set.dealItems[0] : null;
+    if (sameType && blankBySku(sameType.sku)) return { key: sameType.sku, quantity: clampQuantity(quantity * sameType.qty) };
+    return { key: set.canvasSku, quantity: clampQuantity(quantity) };
+  }
+  const bundle = bundleById(key);
+  if (bundle) {
+    const first = bundle.contents[0];
+    if (first && (setBySku(first.sku) || blankBySku(first.sku))) return singleItemSelection(first.sku, quantity * first.qty);
+    return { key: bundle.canvasSku, quantity: clampQuantity(quantity) };
+  }
+  return { key, quantity: clampQuantity(quantity) };
 }
 
 export function resolveChoice(key: string, byo: Blank): DesignerChoice {
@@ -333,7 +382,7 @@ export function isChoicePublished(key: string, flags: PublishFlags = publishFlag
   }
   const bundle = bundleById(key);
   if (bundle) {
-    if (bundle.visibility === "pet") return false;
+    if ((bundle.retired && flags.deals) || bundle.visibility === "pet") return false;
     if (
       bundle.canvasSku.startsWith("QE-SL-") ||
       bundle.canvasSku.startsWith("QE-TAG-") ||
@@ -362,21 +411,29 @@ export function clampQuantity(value: number | null | undefined): number {
   return Math.min(24, Math.max(1, Math.round(value)));
 }
 
-/** Public /design query. Unknown ids fall back to the bamboo board. */
-export function resolvePublicSelection(input: {
-  item?: string | null;
-  sku?: string | null;
-  qty?: number | null;
-  bundle?: string | null;
-}): { key: string; quantity: number } {
+/**
+ * Public /design query. Unknown ids fall back to the bamboo board. With bundle deals
+ * on, set and bundle links open the single item they are made of (singleItemSelection);
+ * with them off, they open the set or bundle as before.
+ */
+export function resolvePublicSelection(
+  input: {
+    item?: string | null;
+    sku?: string | null;
+    qty?: number | null;
+    bundle?: string | null;
+  },
+  deals = false,
+): { key: string; quantity: number } {
   const quantity = clampQuantity(input.qty);
+  const pick = (key: string) => (deals ? singleItemSelection(key, quantity) : { key, quantity });
   const bundle = input.bundle?.trim();
-  if (bundle && bundleById(bundle)) return { key: bundle, quantity };
+  if (bundle && bundleById(bundle)) return pick(bundle);
   const sku = input.sku?.trim();
-  if (sku && (blankBySku(sku) || setBySku(sku))) return { key: sku, quantity };
+  if (sku && (blankBySku(sku) || setBySku(sku))) return pick(sku);
   const item = input.item?.trim();
   if (item && ITEM_TO_KEY[item]) return { key: ITEM_TO_KEY[item], quantity };
-  if (item && setById(item)) return { key: setById(item)!.sku, quantity };
+  if (item && setById(item)) return pick(setById(item)!.sku);
   return { key: "QE-BB-L", quantity };
 }
 

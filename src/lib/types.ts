@@ -97,6 +97,12 @@ export type DesignSpecs = {
     motifFeeCents?: number;
     wrapCents: number;
     baseCents: number | null;
+    /** Automatic bundle-deal saving on this line (already taken off the line total). */
+    dealCents?: number;
+    dealLabel?: string | null;
+    dealShared?: boolean;
+    /** Which deal in the order this line belongs to (lines with the same number share one deal). */
+    dealGroup?: number | null;
   } | null;
 };
 

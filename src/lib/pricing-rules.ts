@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { layerCorners, type LayerBox } from "@/lib/design-geometry";
 import { audToCents, pricingConfig, type PricingConfig } from "@/lib/pricing-config";
+import { applyQuantityDeals, type AppliedDeal } from "@/lib/quantity-deals";
 
 const ARTWORK_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
 
@@ -154,6 +155,13 @@ export function knownLineCents(line: LinePrice & { textFeeCents?: number; motifF
 }
 
 export type OrderPriceLine = LinePrice & {
+  /** Automatic bundle-deal saving on this line, already taken off lineCents. */
+  dealCents: number;
+  dealLabel: string | null;
+  /** True when this line's deal is shared with other lines (its saving is a share). */
+  dealShared: boolean;
+  /** Index of this line's deal in the order (lines with the same index share one deal), or null. */
+  dealGroup: number | null;
   uploadFingerprint: string | null;
   uploadFingerprints: string[];
   textCount: number;
@@ -181,6 +189,8 @@ export function priceOrder(
   motifFeeCents: number;
   rangedCents: number;
   wrapCents: number;
+  dealCents: number;
+  deals: AppliedDeal[];
   hasQuote: boolean;
   display: string;
 } {
@@ -189,8 +199,22 @@ export function priceOrder(
   const seenDesigns = new Set<string>();
   let textFeeCents = 0;
   let motifFeeCents = 0;
+  const bases = lines.map((line) => priceLine(line, config));
+  const deal = applyQuantityDeals(
+    lines.map((line, index) => ({
+      sku: line.sku,
+      quantity: line.quantity,
+      unitCents: line.unitCents,
+      quote: bases[index].quote,
+      designKey: line.designKey?.trim() || `line:${index}`,
+    })),
+    // Off: no packs and no ladders. Each list is passed on its own, so removing every
+    // pack deal never switches a ladder off.
+    config.bundleDeals ? undefined : [],
+    config.bundleDeals ? undefined : [],
+  );
   const priced = lines.map((line, index) => {
-    const base = priceLine(line, config);
+    const base = bases[index];
     const designKey = line.designKey?.trim() || `line:${index}`;
     const textCount = line.textCount ?? 0;
     const motifCount = line.motifCount ?? 0;
@@ -209,10 +233,16 @@ export function priceOrder(
     ]
       .map((value) => value?.trim() || null)
       .filter((value): value is string => Boolean(value));
-    const lineCents = base.lineCents == null ? null : base.lineCents + lineTextFee + lineMotifFee;
+    const dealCents = base.lineCents == null ? 0 : deal.savings[index];
+    const lineCents = base.lineCents == null ? null : base.lineCents + lineTextFee + lineMotifFee - dealCents;
     return {
       ...base,
       lineCents,
+      dealCents,
+      dealLabel: dealCents > 0 ? deal.labels[index] : null,
+      dealShared:
+        dealCents > 0 && deal.applied.some((use) => use.lineIndexes.includes(index) && use.lineIndexes.length > 1),
+      dealGroup: dealCents > 0 ? deal.applied.findIndex((use) => use.lineIndexes.includes(index)) : null,
       uploadFingerprint: fingerprints[0] ?? null,
       uploadFingerprints: fingerprints,
       textCount,
@@ -237,5 +267,6 @@ export function priceOrder(
   if (quoteOnly && wrapCents === 0 && uploadCents === 0) display = `${count} items - BYO Quote`;
   else if (quoteOnly) display = `Quote + $${(rangedCents / 100).toFixed(2)} AUD`;
   else if (hasQuote) display = `${money} + Quote`;
-  return { lines: priced, uploadCents, textFeeCents, motifFeeCents, rangedCents, wrapCents, hasQuote, display };
+  const dealCents = priced.reduce((sum, line) => sum + line.dealCents, 0);
+  return { lines: priced, uploadCents, textFeeCents, motifFeeCents, rangedCents, wrapCents, dealCents, deals: deal.applied, hasQuote, display };
 }
