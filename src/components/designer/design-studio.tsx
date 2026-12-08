@@ -47,8 +47,18 @@ import {
   designerChoices,
   isKnownDesignItem,
   resolveChoice,
+  singleItemSelection,
   type PublishFlags,
 } from "@/lib/offers";
+import {
+  DEAL_HINT,
+  SINGLE_ITEMS_NOTE,
+  TRAY_DEAL_NOTE,
+  dealPriceBreaksNote,
+  dealReviewNote,
+  isRetiredOfferKey,
+  retiredOfferNotice,
+} from "@/lib/deal-copy";
 import { blankSelectionKey, createBlankImageSession, displayedBlank, loadHtmlImage } from "@/lib/blank-image";
 import {
   ADJUST_LABEL,
@@ -123,6 +133,7 @@ export function DesignStudio({
   customerName,
   preselectedItemId,
   initialQuantity = 1,
+  legacyOfferKey = null,
   publish = { wine: false, tumbler: false, slate: false, pet: false },
   token,
   onOrdered,
@@ -130,6 +141,8 @@ export function DesignStudio({
   customerName: string;
   preselectedItemId: string | null;
   initialQuantity?: number;
+  /** Old set or bundle key from a public link, already mapped to its single item. */
+  legacyOfferKey?: string | null;
   publish?: PublishFlags;
   token: string;
   onOrdered: (order: Order) => void;
@@ -143,9 +156,17 @@ export function DesignStudio({
   const byoWidthMm = clampMm(byoWidth, 100);
   const byoHeightMm = clampMm(byoHeight, 80);
   const byoCanvas = byoBlank(byoWidthMm, byoHeightMm, surface.etch);
-  const startingKey =
-    preselectedItemId && isKnownDesignItem(preselectedItemId) ? preselectedItemId : "QE-WG-1";
-  const starting = resolveChoice(startingKey, byoCanvas);
+  // PUBLISH_BUNDLE_DEALS. On: sets and bundles are not picked, an old link opens the
+  // single item (a same-item set's piece count becomes the quantity) and the cart applies
+  // quantity deals. Off: sets and bundles open and sell as before, and no deal copy shows.
+  const dealsOn = publish.deals === true;
+  const startingSelection =
+    preselectedItemId && isKnownDesignItem(preselectedItemId)
+      ? dealsOn
+        ? singleItemSelection(preselectedItemId, initialQuantity)
+        : { key: preselectedItemId, quantity: initialQuantity }
+      : { key: "QE-WG-1", quantity: initialQuantity };
+  const starting = resolveChoice(startingSelection.key, byoCanvas);
   const seeded = legacyDraft(starting.blank);
   const [choiceKey, setChoiceKey] = useState(starting.key);
   const [layers, setLayers] = useState<StudioLayer[]>(seeded.layers);
@@ -157,12 +178,24 @@ export function DesignStudio({
   const [itemViews, setItemViews] = useState<Record<string, MotifPreview>>({});
   const imageMap = useRef(new Map<string, HTMLImageElement>());
   const [imageVersion, setImageVersion] = useState(0);
-  const [quantity, setQuantity] = useState(Math.min(24, Math.max(1, initialQuantity)));
+  const [quantity, setQuantity] = useState(Math.min(24, Math.max(1, startingSelection.quantity)));
   const [giftWrap, setGiftWrap] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [reviewLines, setReviewLines] = useState<ReviewTrayLine[] | null>(null);
   const [reviewTotal, setReviewTotal] = useState("");
   const [reviewArtwork, setReviewArtwork] = useState<string | null>(null);
+  const [reviewDeal, setReviewDeal] = useState<string | null>(null);
+  const retiredKey = !dealsOn
+    ? null
+    : (legacyOfferKey ?? (isRetiredOfferKey(preselectedItemId) ? preselectedItemId : null));
+  const [legacyNoticeOpen, setLegacyNoticeOpen] = useState(Boolean(retiredKey));
+  const legacyNotice = legacyNoticeOpen
+    ? retiredOfferNotice(
+        retiredKey,
+        { name: starting.name, quantity: Math.min(24, Math.max(1, startingSelection.quantity)) },
+        dealsOn,
+      )
+    : null;
   const [blankFrame, setBlankFrame] = useState<{ key: string; image: HTMLImageElement | null } | null>(null);
   const [blankFailed, setBlankFailed] = useState(false);
   const [blankLoading, setBlankLoading] = useState(true);
@@ -214,6 +247,8 @@ export function DesignStudio({
   const motifRequest = useRef(0);
 
   const choice = resolveChoice(choiceKey, byoCanvas);
+  // Existing approved same-design price breaks for the selected item (none for most items).
+  const priceBreaks = dealsOn && choice.kind === "blank" ? dealPriceBreaksNote(choice.orderSku) : null;
   const blank = choice.blank;
   const choices = designerChoices(publish, byoCanvas);
   const visibleChoices = choices.some((item) => item.key === choice.key) ? choices : [choice, ...choices];
@@ -796,6 +831,7 @@ export function DesignStudio({
       setReviewLines(shown);
       setReviewTotal(priced.display);
       setReviewArtwork(priced.uploadCents > 0 ? `Custom artwork +$${(priced.uploadCents / 100).toFixed(2)} AUD, charged once` : null);
+      setReviewDeal(dealReviewNote(priced.deals, priced.dealCents));
       setReviewing(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Preview failed");
@@ -1081,7 +1117,16 @@ export function DesignStudio({
       <div>
 
       <section className="mt-4" aria-label="Choose a piece">
+        {legacyNotice ? (
+          <div role="status" className="mb-3 rounded-xl border border-[#f2af48]/50 bg-[#f2af48]/10 px-3 py-2 text-sm text-[#eccd8c]">
+            <p>{legacyNotice}</p>
+            <button type="button" className="mt-1 inline-flex min-h-11 items-center underline" onClick={() => setLegacyNoticeOpen(false)}>
+              Got it
+            </button>
+          </div>
+        ) : null}
         <h2 className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Choose a piece</h2>
+        {dealsOn ? <p className="mt-1 text-xs leading-5 text-[#eccd8c]">{`${SINGLE_ITEMS_NOTE} ${DEAL_HINT}`}</p> : null}
         <div className="mt-2 grid grid-cols-2 gap-2">
           {visibleChoices.map((item) => {
             const active = item.key === choice.key;
@@ -1462,6 +1507,12 @@ export function DesignStudio({
             </button>
           </div>
       </div>
+      {dealsOn ? (
+        <p className="mt-1.5 text-xs leading-5 text-[#eccd8c]">
+          {DEAL_HINT}
+          {priceBreaks ? <span className="mt-0.5 block font-medium">{priceBreaks}</span> : null}
+        </p>
+      ) : null}
 
       <label className="mt-3 block text-sm font-medium" htmlFor="design-note">
         Note for the workshop
@@ -1528,6 +1579,7 @@ export function DesignStudio({
       <section className="mt-4 rounded-2xl border border-[#eccd8c]/20 bg-[#211912] p-3" aria-label="Order tray">
         <h2 className="text-[11px] font-medium tracking-[0.18em] text-[#eccd8c] uppercase">Order tray</h2>
         {tray.length === 0 ? <p className="mt-2 text-sm text-[#eccd8c]">No saved items yet.</p> : null}
+        {dealsOn && tray.length > 0 ? <p className="mt-1 text-xs leading-5 text-[#eccd8c]">{TRAY_DEAL_NOTE}</p> : null}
         <ul className="mt-2 space-y-2">
           {tray.map((line) => (
             <li key={line.id} className={`rounded-xl px-2 py-1 ${line.id === activeTrayId ? "bg-[#f2af48]/10 ring-1 ring-[#f2af48]" : ""}`}>
@@ -1756,6 +1808,7 @@ export function DesignStudio({
           lines={reviewLines}
           price={reviewTotal}
           artworkNote={reviewArtwork}
+          dealNote={reviewDeal}
           giftWrapLabel={giftWrap ? `Yes - +${Number.isInteger(fees.giftWrapFeeAud) ? `$${fees.giftWrapFeeAud}` : `$${fees.giftWrapFeeAud.toFixed(2)}`} AUD` : "No"}
           block={messengerHandoffBlock({
             customerName: name.trim() || customerName || "there",
@@ -1804,6 +1857,7 @@ function ReviewPanel({
   lines,
   price,
   artworkNote,
+  dealNote,
   giftWrapLabel,
   block,
   saving,
@@ -1813,6 +1867,7 @@ function ReviewPanel({
   lines: ReviewTrayLine[];
   price: string;
   artworkNote: string | null;
+  dealNote: string | null;
   giftWrapLabel: string;
   block: string;
   saving: boolean;
@@ -1842,6 +1897,7 @@ function ReviewPanel({
           {giftWrapLabel}
         </p>
         {artworkNote ? <p className="mt-1 text-sm text-[#eccd8c]">{artworkNote}</p> : null}
+        {dealNote ? <p className="mt-1 text-sm text-[#eccd8c]">{dealNote}</p> : null}
         <p className="mt-1 font-semibold text-[#f2af48]">{price}</p>
         <label className="mt-4 block text-[11px] font-medium tracking-[0.16em] text-[#eccd8c] uppercase" htmlFor="messenger-block">
           Messenger message
