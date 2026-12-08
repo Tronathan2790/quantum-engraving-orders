@@ -324,6 +324,7 @@ export function quoteLayers(input: {
   const extraCount = extraTexts + extraMotifs;
   const rows: QuoteRow[] = [];
   if (!quote && line.baseCents != null) rows.push({ label: input.itemName, value: money(line.baseCents) });
+  if (!quote && line.dealCents > 0) rows.push({ label: `Quantity deal (${line.dealLabel})`, value: `-${money(line.dealCents)}` });
   if (quote && extraCount > 0) {
     rows.push({ label: `Extra layers: ${extraCount} (added to your quote)`, value: "" });
   } else {
