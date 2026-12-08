@@ -188,3 +188,30 @@ export function draftSignature(input: {
 }): string {
   return JSON.stringify([input.pieceKey, input.quantity, input.giftWrap, input.byo ?? null, input.layers]);
 }
+
+/** How the customer is leaving edit mode: the Done editing button, or Esc / tapping a tray row. */
+export type EditExitVia = "done" | "away";
+export type EditExitChoice = "save" | "discard" | "keep";
+export type EditExitPlan =
+  | { kind: "leave" }
+  | { kind: "save" }
+  | { kind: "ask"; options: EditExitChoice[] };
+
+/**
+ * Jason's rule for leaving edit mode (8 Dec 2026):
+ * - Done editing saves.
+ * - Esc or tapping away with unsaved changes asks Save / Discard / Keep editing.
+ * - An empty design is never saved and never silently swapped back: ask Keep editing / Discard.
+ * - Nothing changed: just leave.
+ */
+export function planEditExit(input: { via: EditExitVia; hasContent: boolean; unsaved: boolean }): EditExitPlan {
+  if (!input.hasContent) return { kind: "ask", options: ["keep", "discard"] };
+  if (input.via === "done") return { kind: "save" };
+  if (!input.unsaved) return { kind: "leave" };
+  return { kind: "ask", options: ["save", "discard", "keep"] };
+}
+
+/** Discard puts the row back exactly as it was when editing began (piece, price, design and proof). */
+export function discardTrayEdit<T extends { id: string }>(tray: T[], before: T): T[] {
+  return tray.map((line) => (line.id === before.id ? before : line));
+}

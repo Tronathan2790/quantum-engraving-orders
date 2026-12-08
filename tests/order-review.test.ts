@@ -4,9 +4,11 @@ import {
   applyPieceToTray,
   changePiece,
   collectOrderLines,
+  discardTrayEdit,
   draftSignature,
   editTrayLine,
   orderButtonLabel,
+  planEditExit,
   saveCurrentItem,
   stopEditing,
   type TraySession,
@@ -206,7 +208,7 @@ describe("leaving edit mode and re-reviewing a saved canvas", () => {
     expect(lines.map((line) => line.payload.text)).toEqual(["Anna", "Ben"]);
   });
 
-  it("Done editing keeps the edit in its row and Review shows it once", () => {
+  it("Done editing saves the edit into its row and Review shows it once", () => {
     // Done editing / Esc / tapping the open row writes the canvas into the row, then unlinks it.
     const edited = { ...anna, payload: { text: "Annie", previewPng: "data:image/png;base64,Annie" } };
     const lines = collectOrderLines({
@@ -239,5 +241,61 @@ describe("leaving edit mode and re-reviewing a saved canvas", () => {
     expect(canvas("Anna", { byo: { description: "Oak box" } })).not.toBe(
       canvas("Anna", { byo: { description: "Pine box" } }),
     );
+  });
+});
+
+describe("prompt on exit (Jason, 8 Dec)", () => {
+  it("Done editing saves without asking", () => {
+    expect(planEditExit({ via: "done", hasContent: true, unsaved: true })).toEqual({ kind: "save" });
+    expect(planEditExit({ via: "done", hasContent: true, unsaved: false })).toEqual({ kind: "save" });
+  });
+
+  it("Esc or tapping away with unsaved changes asks Save / Discard / Keep editing", () => {
+    expect(planEditExit({ via: "away", hasContent: true, unsaved: true })).toEqual({
+      kind: "ask",
+      options: ["save", "discard", "keep"],
+    });
+  });
+
+  it("Esc or tapping away with nothing changed just leaves", () => {
+    expect(planEditExit({ via: "away", hasContent: true, unsaved: false })).toEqual({ kind: "leave" });
+  });
+
+  it("an empty design offers only Keep editing / Discard, whichever way the customer leaves", () => {
+    for (const via of ["done", "away"] as const) {
+      for (const unsaved of [true, false]) {
+        expect(planEditExit({ via, hasContent: false, unsaved })).toEqual({ kind: "ask", options: ["keep", "discard"] });
+      }
+    }
+  });
+
+  it("Discard puts the row back as it was, even after a piece switch, and leaves other rows alone", () => {
+    const before = { id: "line_1", name: "Bamboo Board", choiceKey: "QE-BB-L", total: "$49.00 AUD", line: { text: "Anna", itemSku: "QE-BB-L" } };
+    const ben = { id: "line_2", name: "Round Board", choiceKey: "QE-BB-R", total: "$29.00 AUD", line: { text: "Ben", itemSku: "QE-BB-R" } };
+    const switched = applyPieceToTray([before, ben], "line_1", { key: "QE-BB-R", name: "Round Board", orderSku: "QE-BB-R", bundleId: null });
+    expect(switched.tray[0].name).toBe("Round Board");
+    const restored = discardTrayEdit(switched.tray, before);
+    expect(restored).toEqual([before, ben]);
+  });
+});
+
+describe("QA report residual: edit a tray line, then switch product (already fixed on 2a199cc)", () => {
+  it("add Anna, open the row, edit to Annie, pick another piece, Review: Annie on the new piece once, no stale Anna", () => {
+    const annaRow = { id: "line_1", name: "Bamboo Board", choiceKey: "QE-BB-L", line: { itemSku: "QE-BB-L", text: "Anna" } };
+    const benRow = { id: "line_2", name: "Timber Coaster", choiceKey: "QE-TC", line: { itemSku: "QE-TC", text: "Ben" } };
+    // Row 1 is open; the canvas now says Annie. The customer picks Round Board without Update, Done or Review.
+    const switched = applyPieceToTray([annaRow, benRow], "line_1", { key: "QE-BB-R", name: "Round Board", orderSku: "QE-BB-R", bundleId: null });
+    expect(switched.activeTrayId).toBe("line_1"); // still editing the same row, not a new line
+    expect(switched.tray).toHaveLength(2);
+    const lines = collectOrderLines({
+      tray: switched.tray.map((row) => ({ id: row.id, name: row.name, total: "$1", summary: "", previewPng: "p", payload: row.line })),
+      activeTrayId: switched.activeTrayId,
+      draft: { name: "Round Board", total: "$29.00 AUD", summary: "1 text", previewPng: "annie", payload: { itemSku: "QE-BB-R", text: "Annie" }, hasContent: true },
+    });
+    expect(lines.map((line) => [line.id, line.payload.text, line.payload.itemSku])).toEqual([
+      ["line_1", "Annie", "QE-BB-R"],
+      ["line_2", "Ben", "QE-TC"],
+    ]);
+    expect(lines.some((line) => line.payload.text === "Anna")).toBe(false);
   });
 });

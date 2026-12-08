@@ -15,7 +15,16 @@ import {
   orderBodyTooLarge,
 } from "@/lib/artwork-payload";
 import { serializeDesignLine } from "@/lib/design-payload";
-import { applyPieceToTray, collectOrderLines, draftSignature, type ReviewTrayLine } from "@/lib/order-review";
+import {
+  applyPieceToTray,
+  collectOrderLines,
+  discardTrayEdit,
+  draftSignature,
+  planEditExit,
+  type EditExitChoice,
+  type EditExitVia,
+  type ReviewTrayLine,
+} from "@/lib/order-review";
 import { pricingConfig, type PricingConfig } from "@/lib/pricing-config";
 import { priceOrder, unionArtworkAreaMm2 } from "@/lib/pricing-rules";
 import {
@@ -168,6 +177,9 @@ export function DesignStudio({
   const traySerial = useRef(0);
   /** Signature of the canvas when it was last written to the tray; Review skips an unchanged canvas. */
   const savedDraft = useRef<{ lineId: string; signature: string } | null>(null);
+  /** The row as it was when editing began, for Discard and for spotting unsaved changes. */
+  const editBaseline = useRef<{ line: TrayLine; signature: string } | null>(null);
+  const [exitPrompt, setExitPrompt] = useState<{ options: EditExitChoice[]; then: TrayLine | null } | null>(null);
   const photoRequest = useRef(0);
   const motifRequest = useRef(0);
 
@@ -307,19 +319,12 @@ export function DesignStudio({
     });
   }
 
-  /** Done editing, Esc, or tapping the open row: keep the edit in that row, then unlink the canvas. */
-  async function stopEditingLine() {
-    const activeId = activeTrayId;
-    if (!activeId) return;
-    if (!hasContent(layers)) {
-      // An emptied canvas is not saved over the row; the row keeps its last saved design.
-      setActiveTrayId(null);
-      return;
-    }
+  /** Writes the on-screen design into a tray row (name, piece, price, layers, payload and proof). */
+  async function saveCanvasToLine(lineId: string) {
     const preview = await stageRef.current?.exportPng();
     setTray((current) =>
       current.map((item) =>
-        item.id === activeId
+        item.id === lineId
           ? {
               ...item,
               name: choice.name,
@@ -331,38 +336,30 @@ export function DesignStudio({
           : item,
       ),
     );
-    savedDraft.current = { lineId: activeId, signature: currentDraftSignature() };
-    setActiveTrayId(null);
+    savedDraft.current = { lineId, signature: currentDraftSignature() };
   }
 
-  async function showTrayLine(line: TrayLine) {
-    if (line.id === activeTrayId) {
-      await stopEditingLine();
-      return;
-    }
-    if (activeTrayId) {
-      const preview = await stageRef.current?.exportPng();
-      const activeId = activeTrayId;
-      setTray((current) =>
-        current.map((item) =>
-          item.id === activeId
-            ? { ...item, name: choice.name, total: price, studioLayers: layers, line: payload(preview ?? String(item.line.previewPng ?? "")) }
-            : item,
-        ),
-      );
-    }
+  /** Puts a tray row on the canvas. Returns the canvas signature it will have once loaded. */
+  function loadTrayLine(line: TrayLine, link: boolean): string {
     const saved = byoFields(line.line);
     let canvas = byoCanvas;
-    if (line.choiceKey === BYO_KEY && saved) {
-      const width = clampMm(String(saved.engravableWidthMm ?? byoWidth), byoWidthMm);
-      const height = clampMm(String(saved.engravableHeightMm ?? byoHeight), byoHeightMm);
-      const material = saved.material ?? byoMaterialId;
-      setByoWidth(String(width));
-      setByoHeight(String(height));
-      if (saved.material) setByoMaterialId(saved.material);
-      canvas = byoBlank(width, height, (byoMaterial(material) ?? BYO_MATERIALS[0]).etch);
+    let byo: { description: string; material: string; width: number; height: number } | null = null;
+    if (line.choiceKey === BYO_KEY) {
+      let width = byoWidthMm;
+      let height = byoHeightMm;
+      let material: ByoMaterial = byoMaterialId;
+      if (saved) {
+        width = clampMm(String(saved.engravableWidthMm ?? byoWidth), byoWidthMm);
+        height = clampMm(String(saved.engravableHeightMm ?? byoHeight), byoHeightMm);
+        material = saved.material ?? byoMaterialId;
+        setByoWidth(String(width));
+        setByoHeight(String(height));
+        if (saved.material) setByoMaterialId(saved.material);
+        canvas = byoBlank(width, height, (byoMaterial(material) ?? BYO_MATERIALS[0]).etch);
+      }
+      byo = { description: byoDescription.trim(), material: (byoMaterial(material) ?? BYO_MATERIALS[0]).id, width, height };
     }
-    setActiveTrayId(line.id);
+    setActiveTrayId(link ? line.id : null);
     applyChoice(line.choiceKey, canvas);
     if (line.studioLayers.length) {
       setLayers(line.studioLayers);
@@ -371,6 +368,57 @@ export function DesignStudio({
         if (layer.type === "upload" && layer.artwork) rememberUploadImage(layer.id, layer.artwork);
       }
     }
+    return draftSignature({ pieceKey: line.choiceKey, layers: line.studioLayers, quantity, giftWrap, byo });
+  }
+
+  function openTrayLine(line: TrayLine) {
+    const signature = loadTrayLine(line, true);
+    editBaseline.current = { line, signature };
+  }
+
+  /** Done editing, Esc, or tapping a row while editing. `then` is the row to open next, if any. */
+  function requestEditExit(via: EditExitVia, then: TrayLine | null) {
+    if (!activeTrayId) return;
+    const baseline = editBaseline.current;
+    const plan = planEditExit({
+      via,
+      hasContent: hasContent(layers),
+      unsaved: !baseline || baseline.line.id !== activeTrayId || baseline.signature !== currentDraftSignature(),
+    });
+    if (plan.kind === "ask") {
+      setExitPrompt({ options: plan.options, then });
+      return;
+    }
+    void finishEditExit(plan.kind, then);
+  }
+
+  async function finishEditExit(choiceMade: "save" | "discard" | "leave", then: TrayLine | null) {
+    const activeId = activeTrayId;
+    setExitPrompt(null);
+    if (!activeId) return;
+    const baseline = editBaseline.current?.line.id === activeId ? editBaseline.current : null;
+    editBaseline.current = null;
+    if (choiceMade === "save") {
+      await saveCanvasToLine(activeId);
+    } else if (choiceMade === "discard" && baseline) {
+      setTray((current) => discardTrayEdit(current, baseline.line));
+      if (!then) {
+        // The canvas shows the saved row again, unlinked, so Review does not add it twice.
+        savedDraft.current = { lineId: activeId, signature: loadTrayLine(baseline.line, false) };
+      }
+    } else if (choiceMade === "leave") {
+      savedDraft.current = { lineId: activeId, signature: currentDraftSignature() };
+    }
+    if (then) openTrayLine(then);
+    else setActiveTrayId(null);
+  }
+
+  function showTrayLine(line: TrayLine) {
+    if (activeTrayId) {
+      requestEditExit("away", line.id === activeTrayId ? null : line);
+      return;
+    }
+    openTrayLine(line);
   }
 
   function commitEngravable() {
@@ -739,10 +787,14 @@ export function DesignStudio({
     };
   }, [selectionKey, catalogKey, stagePhoto, blankRetry]);
 
-  // Esc listens outside React, so it reads the latest stopEditingLine through a ref.
-  const stopEditingRef = useRef<() => Promise<void>>(async () => {});
+  // Esc listens outside React, so it reads the latest handler through a ref.
+  // With the exit prompt open, Esc means Keep editing.
+  const escapeRef = useRef<() => void>(() => {});
   useEffect(() => {
-    stopEditingRef.current = stopEditingLine;
+    escapeRef.current = () => {
+      if (exitPrompt) setExitPrompt(null);
+      else requestEditExit("away", null);
+    };
   });
 
   useEffect(() => {
@@ -750,7 +802,7 @@ export function DesignStudio({
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      void stopEditingRef.current();
+      escapeRef.current();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1299,7 +1351,7 @@ export function DesignStudio({
               <div className="flex items-center justify-between gap-2 text-sm">
               <button
                 type="button"
-                onClick={() => void showTrayLine(line)}
+                onClick={() => showTrayLine(line)}
                 aria-pressed={line.id === activeTrayId}
                 className={`min-w-0 flex-1 text-left ${line.id === activeTrayId ? "text-[#f2af48]" : ""}`}
               >
@@ -1314,6 +1366,7 @@ export function DesignStudio({
                 className="text-xs text-[#eccd8c]"
                 onClick={() => {
                   trayPhotos.current.delete(line.id);
+                  if (line.id === activeTrayId) editBaseline.current = null;
                   setActiveTrayId((current) => (current === line.id ? null : current));
                   setTray((current) => current.filter((item) => item.id !== line.id));
                 }}
@@ -1322,7 +1375,7 @@ export function DesignStudio({
               </button>
               </div>
               {line.id === activeTrayId ? (
-                <button type="button" className="mt-2 h-10 w-full rounded-lg border border-[#f2af48] text-xs font-semibold text-[#f2af48]" onClick={() => void stopEditingLine()}>
+                <button type="button" className="mt-2 h-10 w-full rounded-lg border border-[#f2af48] text-xs font-semibold text-[#f2af48]" onClick={() => requestEditExit("done", null)}>
                   Done editing / Start another item
                 </button>
               ) : null}
@@ -1360,6 +1413,7 @@ export function DesignStudio({
                   ),
                 );
                 savedDraft.current = { lineId: activeId, signature: currentDraftSignature() };
+                editBaseline.current = null;
                 setActiveTrayId(null);
                 return;
               }
@@ -1410,6 +1464,53 @@ export function DesignStudio({
           </button>
         </div>
       ) : null}
+      {exitPrompt ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="exit-prompt-title"
+            aria-describedby="exit-prompt-body"
+            className="w-full max-w-sm rounded-3xl border border-[#eccd8c]/25 bg-[#241b14] p-4"
+          >
+            <h2 id="exit-prompt-title" className="font-display text-2xl">
+              {exitPrompt.options.includes("save") ? "Save changes to this item?" : "This item is empty"}
+            </h2>
+            <p id="exit-prompt-body" className="mt-2 text-sm leading-6 text-[#eccd8c]">
+              {exitPrompt.options.includes("save")
+                ? "You changed this item since it was added to your order."
+                : "There is no text or motif on it, so it can't be saved. Discard keeps the version already in your order."}
+            </p>
+            <div className="mt-4 space-y-2">
+              {exitPrompt.options.includes("save") ? (
+                <button
+                  type="button"
+                  className="h-11 w-full rounded-xl border border-[#f2af48] bg-[#f2af48] text-sm font-semibold text-[#140e0a]"
+                  onClick={() => void finishEditExit("save", exitPrompt.then)}
+                >
+                  Save changes
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="h-11 w-full rounded-xl border border-[#eccd8c]/40 text-sm font-semibold"
+                onClick={() => void finishEditExit("discard", exitPrompt.then)}
+              >
+                Discard changes
+              </button>
+              <button
+                type="button"
+                autoFocus
+                className="h-11 w-full rounded-xl border border-[#f2af48] text-sm font-semibold text-[#f2af48]"
+                onClick={() => setExitPrompt(null)}
+              >
+                Keep editing
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {addSheet ? (
         <div className="fixed inset-0 z-50 flex items-end bg-black/50 lg:hidden">
           <div className="w-full rounded-t-3xl bg-[#211912] p-4">
